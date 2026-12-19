@@ -8,6 +8,15 @@ the MCP handshake all report.
 
 ### Fixed
 
+- **`execute_arcpy_code` on ArcGIS Pro 3.8.** Pro 3.8 exposes Calculate Value
+  as `mb.CalculateValue` with two positional arguments (expression and code
+  block); `management.CalculateValue` with a third data-type argument is gone
+  and failed with `ERROR 000800`. The add-in now tries `mb.CalculateValue`
+  first and falls back to the 3.7 form.
+- **`get_pump_status` and `stop_pump` without a Python bridge.** The add-in now
+  answers both itself when 127.0.0.1:6521 is not listening, instead of failing
+  with "not implemented by the add-in".
+
 - **Named parameters for 483 tools landed in the wrong slots.**
   `run_geoprocessing_tool` places values by the order in
   `addin/ArcGISProMCP/Resources/gp-parameters.json`, and that file was

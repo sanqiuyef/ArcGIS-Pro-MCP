@@ -86,12 +86,16 @@ place where a tool is defined.
 
 ## What stays in Python
 
-Two of the 141:
+Two commands describe the optional Python bridge:
 
 | Command | Why |
 |---|---|
 | `get_pump_status` | it reports on the **Python** bridge's dispatcher, which only exists there |
 | `stop_pump` | likewise — the add-in has no pump to stop, it uses the MCT directly |
+
+The add-in now answers both itself when the bridge is not listening: the call
+is forwarded to 127.0.0.1:6521 if a bridge is up, otherwise it returns "not
+running / nothing to stop" without an error.
 
 `execute_arcpy_code` used to be the third. It now runs in the add-in through
 Calculate Value (below), and goes to the Python bridge only if that fails.
@@ -144,19 +148,26 @@ tools.
 
 ### Calculate Value runs Python in process, without the pump
 
-Calculate Value here is the **ModelBuilder** tool of that name
-(`management.CalculateValue`), which returns one value from a Python or Arcade
-expression to feed other tools in a model. It is not Raster Calculator or any
-raster tool; the add-in uses it only as a way to run a Python code block inside
-Pro.
+Calculate Value here is the **ModelBuilder** tool of that name, which returns
+one value from a Python or Arcade expression and can run a Python code block
+inside Pro. It is not Raster Calculator or any raster tool; the add-in uses it
+only as a way to run a Python code block inside Pro.
 
-Found 2026-10-17 on ArcGIS Pro 3.7.1.1904. `management.CalculateValue`, run
-through the add-in's own geoprocessing path (`run_geoprocessing_tool`, so
-`Geoprocessing.ExecuteToolAsync` on the MCT), executes a Python expression and
-code block inside Pro, and that code **can** resolve the open project:
+The tool's alias and arguments differ by Pro release:
+
+| Pro | Tool | Positional args |
+|---|---|---|
+| 3.8 | `mb.CalculateValue` | `[expression, code_block]` — no data type; a third `"String"` fails with `ERROR 000800` |
+| 3.7 | `management.CalculateValue` | `[expression, code_block, "String"]` (tested 2026-10-17 on 3.7.1.1904) |
+
+`PythonCommands.cs` tries `mb.CalculateValue` first and falls back to the 3.7
+form when it fails, then to the Python bridge. Pro 3.8.1 (2026-12-19) confirmed
+that `mb.CalculateValue` with the two-argument form runs the runner and returns
+its JSON string (`run_geoprocessing_tool` args `["_arcgis_mcp_run(...)", Runner]`).
+The 3.7 notes below describe the original three-argument test:
 
 ```python
-# args, positionally: expression, code block, data type
+# args, positionally on 3.7: expression, code block, data type
 ["probe()",
  "import arcpy\n"
  "def probe():\n"

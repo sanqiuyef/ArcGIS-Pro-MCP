@@ -121,6 +121,54 @@ def _arcgis_mcp_run(path, reset, timeout=600):
             CommandRouter.RegisterAsync("execute_arcpy_code", Group,
                 "Run Python inside ArcGIS Pro, with the open project available.",
                 ExecuteAsync);
+            CommandRouter.RegisterAsync("get_pump_status", Group,
+                "Whether the optional Python bridge's main-thread dispatcher is running.",
+                GetPumpStatusAsync);
+            CommandRouter.RegisterAsync("stop_pump", Group,
+                "Stop the optional Python bridge's main-thread dispatcher.",
+                StopPumpAsync);
+        }
+
+        private static async Task<object> GetPumpStatusAsync(Params parameters)
+        {
+            try
+            {
+                return await PythonFallback.SendAsync("get_pump_status", parameters.Root)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return new Dictionary<string, object>
+                {
+                    ["running"] = false,
+                    ["installed"] = false,
+                    ["mode"] = "add-in (Main CIM Thread)",
+                    ["bridge_listening"] = false,
+                    ["hint"] = "The optional Python bridge (127.0.0.1:6521) is not running. "
+                             + "The add-in does not need a pump: it runs commands on ArcGIS Pro's "
+                             + "Main CIM Thread through QueuedTask.Run. To use the Python bridge too, "
+                             + "run in the ArcGIS Pro Python window:  import mcp_bridge; "
+                             + "mcp_bridge.start_server(port=6521); mcp_bridge.start_pump()",
+                };
+            }
+        }
+
+        private static async Task<object> StopPumpAsync(Params parameters)
+        {
+            try
+            {
+                return await PythonFallback.SendAsync("stop_pump", parameters.Root)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return new Dictionary<string, object>
+                {
+                    ["stopped"] = false,
+                    ["message"] = "No Python bridge pump is running; the add-in has no pump "
+                                + "to stop (it uses ArcGIS Pro's Main CIM Thread).",
+                };
+            }
         }
 
         private static readonly string CodeFolder = Path.Combine(
@@ -139,11 +187,24 @@ def _arcgis_mcp_run(path, reset, timeout=600):
             try
             {
                 var expression = $"_arcgis_mcp_run(r\"{path}\", {(reset ? "True" : "False")}, {timeout})";
+                // Pro 3.8 exposes Calculate Value in the ModelBuilder toolbox as
+                // mb.CalculateValue, with only the expression and code block
+                // (three arguments fail with ERROR 000800). Pro 3.7 exposed the
+                // same tool as management.CalculateValue with a data type; try
+                // that only when the modern form fails.
                 var result = await Geoprocessing.ExecuteToolAsync(
-                    "management.CalculateValue",
-                    Geoprocessing.MakeValueArray(expression, Runner, "String"),
+                    "mb.CalculateValue",
+                    Geoprocessing.MakeValueArray(expression, Runner),
                     null, null, null,
                     GPExecuteToolFlags.RefreshProjectItems).ConfigureAwait(false);
+                if (result.IsFailed)
+                {
+                    result = await Geoprocessing.ExecuteToolAsync(
+                        "management.CalculateValue",
+                        Geoprocessing.MakeValueArray(expression, Runner, "String"),
+                        null, null, null,
+                        GPExecuteToolFlags.RefreshProjectItems).ConfigureAwait(false);
+                }
 
                 if (result.IsFailed)
                 {

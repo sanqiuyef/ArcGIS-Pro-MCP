@@ -1333,13 +1333,13 @@ CATALOG: List[Tool] = [
         "inside a tool or an external process stops when it returns.")),
 
     T("get_pump_status", "Utility",
-      "Whether the main-thread dispatcher is installed. It is what lets "
-      "commands reach the open ArcGIS Pro project; without it only path-based "
-      "work (geoprocessing, dataset inspection) runs."),
+      "Report whether the optional Python bridge's main-thread dispatcher is "
+      "running. The add-in itself needs no pump (it uses QueuedTask.Run on "
+      "Pro's Main CIM Thread); when the bridge is absent this reports that."),
 
     T("stop_pump", "Utility",
-      "Remove the main-thread dispatcher. Live-project commands stop working "
-      "until the user installs it again."),
+      "Stop the optional Python bridge's main-thread dispatcher, if one is "
+      "running. The add-in itself has no pump to stop."),
 
     T("run_batch", "Utility",
       "Run several commands in one round trip -- much faster for multi-step "

@@ -506,8 +506,8 @@ connected, and the last error.
 | Tool | What it does |
 |---|---|
 | `execute_arcpy_code` | Run Python inside ArcGIS Pro |
-| `get_pump_status` | Whether the main-thread dispatcher is installed |
-| `stop_pump` | Remove the main-thread dispatcher |
+| `get_pump_status` | Report whether the optional Python bridge's main-thread dispatcher is running |
+| `stop_pump` | Stop the optional Python bridge's main-thread dispatcher, if one is running |
 | `run_batch` | Run several commands in one round trip -- much faster for multi-step workflows |
 
 ⚠️ = changes or deletes real data &nbsp;&nbsp; 🖼️ = returns an image the AI can look at
@@ -570,10 +570,11 @@ earlier all-Python version had to hand work to Pro's Python thread and wait,
 which took around 28 seconds per call. The add-in uses `QueuedTask.Run`
 directly: **9 ms**.
 
-Two of the 141 tools stay on the optional Python bridge: `get_pump_status` and
-`stop_pump`, which report on that bridge's own dispatcher. The bridge
-(127.0.0.1:6521) is now only a fallback for `execute_arcpy_code`, used if
-Calculate Value ever stops running code; nothing needs to start it.
+`get_pump_status` and `stop_pump` report on the optional Python bridge's
+dispatcher: the add-in forwards to the bridge when it is running, and answers
+itself (no pump / nothing to stop) when it is not. The bridge (127.0.0.1:6521)
+is only a fallback for `execute_arcpy_code`, used if Calculate Value ever stops
+running code; nothing needs to start it.
 
 Sixteen further tools -- the GeoCarto-Pro cartography engine -- also run in
 ArcGIS Pro's Python, but with Pro's bundled python.exe in a child process
