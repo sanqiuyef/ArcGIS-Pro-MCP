@@ -1,0 +1,434 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using ArcGISProMCP.Bridge;
+using GeoCartoBridge;
+
+namespace ArcGISProMCP.Commands
+{
+    /// <summary>
+    /// GeoCarto-Pro's offline Python cartography engine (MIT), run inside
+    /// ArcGIS Pro's own Python through the same Calculate Value runner that
+    /// powers execute_arcpy_code.
+    ///
+    /// The package and its JSON presets are embedded in this assembly and
+    /// extracted once to %LOCALAPPDATA%\ArcGIS-MCP\geocarto. Each command
+    /// writes its arguments to a request file, lets GeoCarto's own MCP tool
+    /// dispatcher validate and execute the named tool in Pro's Python, and
+    /// reads the JSON result back from a file (so result size never meets
+    /// the runner's print or repr caps). No second HTTP server is involved.
+    /// </summary>
+    internal static class GeoCartoPythonCommands
+    {
+        private const string Group = "cartography";
+        private const string ResourcePrefix = "geocarto/";
+        private const string EngineVersion = "0.8.1+arcgispro-mcp.1";
+        private const int TimeoutSeconds = 600;
+
+        private static readonly object ExtractGate = new object();
+
+        public static void Register()
+        {
+            Add("classify_values", "Skew-aware adaptive breaks for a numeric sample.");
+            Add("get_thematic_preset", "Resolve a thematic pattern preset by ID or alias.");
+            Add("get_landcover_table", "Land-cover classes as unique-value colour rows.");
+            Add("sample_palette", "Interpolate a publication palette to N RGB classes.");
+            Add("run_map_qa", "Run the twelve academic cartography QA rules.");
+            Add("cloud_cache_stats", "Inspect the GeoCarto raster hot-cache directory.");
+            Add("optimize_layout", "Collision-free journal layout placement (T05).");
+            Add("render_academic_map", "Plan an academic figure (or drive the live bridge).");
+            Add("list_academic_templates", "List GeoCarto academic templates and presets.");
+            Add("analyze_water_context", "Detect coastal/lake context and recommend basemaps.");
+            Add("plan_multipanel_layout", "Plan triple, pair, inset or small-multiples panels.");
+            Add("get_spatial_stats_symbology", "CIM symbology for spatial statistics and rivers.");
+            Add("discover_local_data", "Find offline DEM/landcover/population/admin data.");
+            Add("fetch_admin_boundary", "Fetch Chinese admin boundaries from DataV.");
+            Add("analyze_spatiotemporal_evolution", "Centroids, SDE ellipses and KDE over periods.");
+            Add("generate_terrain_profile", "A-A' terrain profile from a DEM or arrays.");
+        }
+
+        private static void Add(string name, string summary)
+        {
+            CommandRouter.RegisterAsync(name, Group, summary,
+                parameters => RunAsync(name, parameters));
+        }
+
+        private static async Task<object> RunAsync(string tool, Params parameters)
+        {
+            if (tool == "render_academic_map")
+                return await RunRenderAcademicAsync(parameters).ConfigureAwait(false);
+            return await RunToolAsync(tool, parameters.Root).ConfigureAwait(false);
+        }
+
+        private static async Task<object> RunToolAsync(string tool, JsonElement arguments)
+        {
+            var root = EnsureExtracted();
+            var jobsRoot = Path.Combine(root, "jobs");
+            Directory.CreateDirectory(jobsRoot);
+            var job = Path.Combine(jobsRoot, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(job);
+            try
+            {
+                var requestPath = Path.Combine(job, "request.json");
+                var resultPath = Path.Combine(job, "result.json");
+                var scriptPath = Path.Combine(job, "run.py");
+
+                using (var stream = File.Create(requestPath))
+                using (var writer = new Utf8JsonWriter(stream))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("tool", tool);
+                    writer.WritePropertyName("arguments");
+                    if (arguments.ValueKind == JsonValueKind.Object)
+                    {
+                        arguments.WriteTo(writer);
+                    }
+                    else
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteEndObject();
+                }
+
+                var script = string.Join("\n", new[]
+                {
+                    "import json, sys, traceback",
+                    "sys.path.insert(0, " + JsonSerializer.Serialize(root) + ")",
+                    "request_path = " + JsonSerializer.Serialize(requestPath),
+                    "result_path = " + JsonSerializer.Serialize(resultPath),
+                    "payload = None",
+                    "try:",
+                    "    from geocarto_pro.mcp_server import GeoCartoMCPServer",
+                    "    server = GeoCartoMCPServer(bridge=None, star_state_path=None)",
+                    "    with open(request_path, encoding='utf-8') as handle:",
+                    "        request = json.load(handle)",
+                    "    arguments = {k: v for k, v in (request.get('arguments') or {}).items() if v is not None}",
+                    "    result = server.call_tool(request['tool'], arguments)",
+                    "    payload = {'ok': True, 'result': result}",
+                    "except BaseException as exc:",
+                    "    payload = {'ok': False, 'error': type(exc).__name__ + ': ' + str(exc),",
+                    "               'traceback': traceback.format_exc(limit=12)}",
+                    "with open(result_path, 'w', encoding='utf-8') as handle:",
+                    "    json.dump(payload, handle, ensure_ascii=False, default=str)",
+                });
+                File.WriteAllText(scriptPath, script, new UTF8Encoding(false));
+
+                var runnerJson = await PythonCommands
+                    .RunCodeFileAsync(scriptPath, true, TimeoutSeconds)
+                    .ConfigureAwait(false);
+
+                if (!File.Exists(resultPath))
+                {
+                    throw new InvalidOperationException(
+                        "'" + tool + "' did not produce a result. Runner returned: "
+                        + (runnerJson.Length > 2000 ? runnerJson.Substring(0, 2000) : runnerJson));
+                }
+
+                using (var document = JsonDocument.Parse(
+                           File.ReadAllText(resultPath, Encoding.UTF8)))
+                {
+                    var rootElement = document.RootElement;
+                    var succeeded = rootElement.TryGetProperty("ok", out var ok)
+                                    && ok.ValueKind == JsonValueKind.True;
+                    if (!succeeded)
+                    {
+                        var error = rootElement.TryGetProperty("error", out var e)
+                            ? e.GetString() : "unknown error";
+                        var trace = rootElement.TryGetProperty("traceback", out var t)
+                            ? t.GetString() : null;
+                        throw new InvalidOperationException(
+                            error + (string.IsNullOrEmpty(trace) ? "" : "\n" + trace));
+                    }
+                    if (rootElement.TryGetProperty("result", out var result))
+                        return result.Clone();
+                    return null;
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(job, true); } catch { /* a leftover job dir is harmless */ }
+            }
+        }
+
+        // ------------------------------------------------------------------ live render ----
+
+        /// <summary>
+        /// render_academic_map with mode="live": plan in Pro's Python first, then
+        /// run the plan's own eight live steps through the in-process Pro SDK
+        /// operations. No GeoCarto HTTP bridge is involved.
+        /// </summary>
+        private static async Task<object> RunRenderAcademicAsync(Params parameters)
+        {
+            var root = parameters.Root;
+            if (root.ValueKind != JsonValueKind.Object)
+                return await RunToolAsync("render_academic_map", root).ConfigureAwait(false);
+
+            var mode = Text(root, "mode") ?? "plan";
+            if (!string.Equals(mode, "live", StringComparison.OrdinalIgnoreCase))
+                return await RunToolAsync("render_academic_map", root).ConfigureAwait(false);
+
+            var started = DateTime.UtcNow;
+            var requestNode = JsonNode.Parse(root.GetRawText())!.AsObject();
+            requestNode["mode"] = "plan";
+            var planResult = await RunToolAsync(
+                "render_academic_map", JsonSerializer.SerializeToElement(requestNode))
+                .ConfigureAwait(false);
+            if (!(planResult is JsonElement plan) || plan.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("render_academic_map plan mode returned no plan.");
+
+            var strictQa = !(root.TryGetProperty("strict_qa", out var sq)
+                             && sq.ValueKind == JsonValueKind.False);
+            var qa = plan.GetProperty("qa_report");
+            var qaPassed = qa.TryGetProperty("passed", out var passedEl)
+                           && passedEl.ValueKind == JsonValueKind.True;
+            if (strictQa && !qaPassed)
+            {
+                var fails = qa.TryGetProperty("fail_count", out var fc) ? fc.GetInt32() : 0;
+                var warns = qa.TryGetProperty("warn_count", out var wc) ? wc.GetInt32() : 0;
+                throw new InvalidOperationException(
+                    $"QA preflight failed ({fails} fail, {warns} warn); export blocked");
+            }
+
+            var ops = new ProOperations();
+            var results = new Dictionary<string, object>();
+            var completed = new List<string>();
+            var mapName = Text(plan, "map_name") ?? "GeoCartoMap";
+            var layoutName = Text(plan, "layout_name") ?? "GeoCartoLayout";
+            var layerName = Text(plan, "layer_name") ?? "";
+            var autoBasemapDone = false;
+            var outputPath = Text(plan, "output_path");
+            if (!string.IsNullOrWhiteSpace(outputPath))
+            {
+                try
+                {
+                    var dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                }
+                catch { /* let the export report an invalid path */ }
+            }
+
+            foreach (var step in plan.GetProperty("live_steps").EnumerateArray())
+            {
+                if (!step.TryGetProperty("enabled", out var enabled)
+                    || enabled.ValueKind != JsonValueKind.True)
+                    continue;
+                var name = Text(step, "name") ?? "";
+                var stepArgs = RewriteNames(
+                    step.GetProperty("arguments"),
+                    Text(plan, "map_name"), mapName,
+                    Text(plan, "layer_name"), layerName,
+                    Text(plan, "layout_name"), layoutName);
+                if (name == "ensure_project")
+                {
+                    var obj = JsonNode.Parse(stepArgs.GetRawText())!.AsObject();
+                    if (root.TryGetProperty("aprx_path", out var ap)
+                        && ap.ValueKind == JsonValueKind.String)
+                        obj["aprx_path"] = ap.GetString();
+                    obj["create_if_missing"] = root.TryGetProperty(
+                        "create_project_if_missing", out var cpm)
+                        && cpm.ValueKind == JsonValueKind.True;
+                    stepArgs = JsonSerializer.SerializeToElement(obj);
+                }
+
+                var stepResult = await RunLiveStepAsync(ops, name, stepArgs).ConfigureAwait(false);
+                results[name] = stepResult;
+                completed.Add(name);
+
+                if (name == "create_map")
+                {
+                    mapName = ResultName(stepResult, "map") ?? mapName;
+                    if (!autoBasemapDone && plan.TryGetProperty("auto_basemap", out var ab)
+                        && ab.ValueKind == JsonValueKind.True)
+                    {
+                        autoBasemapDone = true;
+                        var basemaps = await AddRecommendedBasemapsAsync(ops, plan, mapName)
+                            .ConfigureAwait(false);
+                        if (basemaps.Count > 0) results["auto_basemaps"] = basemaps;
+                    }
+                }
+                else if (name == "add_layer")
+                {
+                    layerName = ResultName(stepResult, "layer") ?? layerName;
+                }
+                else if (name == "create_layout")
+                {
+                    layoutName = ResultName(stepResult, "layout") ?? layoutName;
+                }
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["mode"] = "live",
+                ["ok"] = true,
+                ["output_path"] = outputPath,
+                ["qa_passed"] = qaPassed,
+                ["qa_score"] = qa.TryGetProperty("score", out var scoreEl)
+                               && scoreEl.TryGetDouble(out var score) ? score : 0.0,
+                ["plan"] = plan,
+                ["bridge_results"] = results,
+                ["steps_completed"] = completed,
+                ["map_name"] = mapName,
+                ["layout_name"] = layoutName,
+                ["elapsed_ms"] = (DateTime.UtcNow - started).TotalMilliseconds,
+            };
+        }
+
+        private static Task<object> RunLiveStepAsync(ProOperations ops, string name, JsonElement args)
+        {
+            switch (name)
+            {
+                case "ensure_project": return ops.EnsureProjectAsync(args);
+                case "create_map": return ops.CreateMapAsync(args);
+                case "add_layer": return ops.AddLayerAsync(args);
+                case "style_layer": return ops.StyleLayerAsync(args);
+                case "create_layout": return ops.CreateLayoutAsync(args);
+                case "assemble_academic_layout": return ops.AssembleAcademicLayoutAsync(args);
+                case "export_layout": return ops.ExportLayoutAsync(args);
+                case "save_project": return ops.SaveProjectAsync();
+                default:
+                    throw new InvalidOperationException("Unsupported live render step: " + name);
+            }
+        }
+
+        private static async Task<List<object>> AddRecommendedBasemapsAsync(
+            ProOperations ops, JsonElement plan, string mapName)
+        {
+            var added = new List<object>();
+            if (!plan.TryGetProperty("water_context", out var wc)
+                || wc.ValueKind != JsonValueKind.Object
+                || !wc.TryGetProperty("recommended_basemaps", out var rec)
+                || rec.ValueKind != JsonValueKind.Array)
+                return added;
+
+            foreach (var basemap in rec.EnumerateArray())
+            {
+                if (basemap.ValueKind != JsonValueKind.Object) continue;
+                var url = Text(basemap, "url");
+                if (string.IsNullOrWhiteSpace(url)) continue;
+                var node = new JsonObject
+                {
+                    ["map_name"] = mapName,
+                    ["data_path"] = url,
+                    ["layer_name"] = Text(basemap, "name") ?? "basemap",
+                    ["visible"] = true,
+                };
+                if (basemap.TryGetProperty("transparency", out var tr)
+                    && tr.ValueKind == JsonValueKind.Number)
+                    node["transparency"] = tr.GetDouble();
+                var blend = Text(basemap, "blend_mode");
+                if (!string.IsNullOrWhiteSpace(blend)) node["blend_mode"] = blend;
+                var result = await ops.AddLayerAsync(JsonSerializer.SerializeToElement(node))
+                    .ConfigureAwait(false);
+                added.Add(new Dictionary<string, object>
+                {
+                    ["name"] = Text(basemap, "name"),
+                    ["result"] = result,
+                });
+            }
+            return added;
+        }
+
+        private static string Text(JsonElement element, string key)
+        {
+            return element.ValueKind == JsonValueKind.Object
+                   && element.TryGetProperty(key, out var value)
+                   && value.ValueKind == JsonValueKind.String
+                ? value.GetString() : null;
+        }
+
+        private static string ResultName(object result, string key)
+        {
+            if (result is IDictionary<string, object> dictionary
+                && dictionary.TryGetValue(key, out var value))
+                return value as string;
+            return null;
+        }
+
+        private static JsonElement RewriteNames(JsonElement args,
+            string oldMap, string newMap, string oldLayer, string newLayer,
+            string oldLayout, string newLayout)
+        {
+            if (args.ValueKind != JsonValueKind.Object) return args;
+            if (oldMap == newMap && oldLayer == newLayer && oldLayout == newLayout)
+                return args;
+            var node = JsonNode.Parse(args.GetRawText())!.AsObject();
+            foreach (var pair in node.ToList())
+            {
+                if (pair.Value is not JsonValue value
+                    || !value.TryGetValue<string>(out var text)) continue;
+                var replacement = pair.Key switch
+                {
+                    "map_name" when !string.IsNullOrEmpty(oldMap) && text == oldMap => newMap,
+                    "layer_name" when !string.IsNullOrEmpty(oldLayer) && text == oldLayer => newLayer,
+                    "layout_name" when !string.IsNullOrEmpty(oldLayout) && text == oldLayout => newLayout,
+                    _ => null,
+                };
+                if (replacement != null) node[pair.Key] = replacement;
+            }
+            return JsonSerializer.SerializeToElement(node);
+        }
+
+        /// <summary>
+        /// Extract the embedded GeoCarto Python package once per engine version.
+        /// Returns the directory that must be on sys.path to import geocarto_pro.
+        /// </summary>
+        private static string EnsureExtracted()
+        {
+            var root = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ArcGIS-MCP", "geocarto");
+            var marker = Path.Combine(root, "engine-version.txt");
+            var packageDir = Path.Combine(root, "geocarto_pro");
+
+            lock (ExtractGate)
+            {
+                if (File.Exists(marker)
+                    && File.ReadAllText(marker).Trim() == EngineVersion
+                    && File.Exists(Path.Combine(packageDir, "mcp_server.py")))
+                {
+                    return root;
+                }
+
+                var assembly = typeof(GeoCartoPythonCommands).Assembly;
+                var resources = assembly.GetManifestResourceNames()
+                    .Where(name => name.StartsWith(ResourcePrefix, StringComparison.Ordinal))
+                    .ToList();
+                if (resources.Count == 0)
+                {
+                    throw new InvalidOperationException(
+                        "This add-in build has no embedded GeoCarto Python engine "
+                        + "(expected resources starting with '" + ResourcePrefix + "').");
+                }
+
+                if (Directory.Exists(packageDir))
+                {
+                    try { Directory.Delete(packageDir, true); }
+                    catch { /* overwrite in place if an old copy is locked */ }
+                }
+
+                foreach (var name in resources)
+                {
+                    var relative = name.Substring(ResourcePrefix.Length)
+                        .Replace('/', Path.DirectorySeparatorChar)
+                        .Replace('\\', Path.DirectorySeparatorChar);
+                    var destination = Path.Combine(root, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                    using (var source = assembly.GetManifestResourceStream(name))
+                    using (var target = File.Create(destination))
+                    {
+                        source.CopyTo(target);
+                    }
+                }
+                File.WriteAllText(marker, EngineVersion);
+                return root;
+            }
+        }
+    }
+}

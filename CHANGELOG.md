@@ -34,13 +34,22 @@ the MCP handshake all report.
 
 ### Added
 
-- **Academic cartography tools, ported from GeoCarto-Pro.** Nine C# commands
+- **Academic cartography tools, ported from GeoCarto-Pro.** Eleven C# commands
   now run inside the add-in without GeoCarto's separate HTTP bridge:
   `assemble_academic_layout`, `assemble_multipanel_layout`, `inspect_layout`,
   `tweak_layout_element`, `batch_tweak_layout`, `add_layout_picture_card`,
-  `save_layout_template`, `style_layer` and `create_layout_from_template`.
-  Their Pro SDK sources live under `addin/ArcGISProMCP/GeoCarto/` and are
-  wired in `GeoCartoCommands.cs`; the catalog grows to 123 tools.
+  `save_layout_template`, `style_layer`, `create_layout_from_template`,
+  `ensure_project` and `add_layer_styled`. Their Pro SDK sources live under
+  `addin/ArcGISProMCP/GeoCarto/` and are wired in `GeoCartoCommands.cs`.
+- **GeoCarto-Pro's offline Python cartography engine (16 tools).** `classify_values`,
+  `get_thematic_preset`, `get_landcover_table`, `sample_palette`, `run_map_qa`,
+  `cloud_cache_stats`, `optimize_layout`, `render_academic_map`,
+  `list_academic_templates`, `analyze_water_context`, `plan_multipanel_layout`,
+  `get_spatial_stats_symbology`, `discover_local_data`, `fetch_admin_boundary`,
+  `analyze_spatiotemporal_evolution` and `generate_terrain_profile`. The package
+  and its four JSON presets are embedded in the add-in, extracted once to
+  `%LOCALAPPDATA%\ArcGIS-MCP\geocarto`, and run in Pro's own Python through
+  `management.CalculateValue`. The catalog grows to 141 tools.
 - **`scripts/check_gp_parameters.py`** compares the embedded order against the
   real signatures and runs keyword-argument calls on the tools in use. Needs
   ArcGIS Pro's Python; reports the tools whose order shifts a value.

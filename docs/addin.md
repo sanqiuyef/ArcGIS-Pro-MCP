@@ -86,7 +86,7 @@ place where a tool is defined.
 
 ## What stays in Python
 
-Two of the 123:
+Two of the 141:
 
 | Command | Why |
 |---|---|
@@ -95,6 +95,10 @@ Two of the 123:
 
 `execute_arcpy_code` used to be the third. It now runs in the add-in through
 Calculate Value (below), and goes to the Python bridge only if that fails.
+
+The 16 GeoCarto-Pro cartography tools also run in Python inside Pro, but not on
+that bridge: they use the same Calculate Value runner and their package is
+embedded in the add-in (see `GeoCartoPythonCommands.cs`).
 
 A command the add-in does not know is forwarded to the Python bridge on 6521,
 which reports clearly if that bridge is not running. The add-in does not

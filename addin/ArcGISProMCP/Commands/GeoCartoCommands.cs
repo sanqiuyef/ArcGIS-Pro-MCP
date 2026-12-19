@@ -68,6 +68,16 @@ namespace ArcGISProMCP.Commands
                 "Create a layout from a .pagx template (or a blank page at a given "
                 + "size in millimetres) and open it.",
                 p => Run(p, (op, body) => op.CreateLayoutAsync(body)));
+
+            CommandRouter.RegisterAsync("ensure_project", Group,
+                "Open an existing .aprx or create one if missing, optionally "
+                + "switching away from the currently open project.",
+                p => Run(p, (op, body) => op.EnsureProjectAsync(body)));
+
+            CommandRouter.RegisterAsync("add_layer_styled", Group,
+                "Add data or a service URL to a map with cartography options: "
+                + "layer name, visibility, transparency, blend mode and top/bottom position.",
+                p => Run(p, (op, body) => op.AddLayerAsync(body)));
         }
 
         /// <summary>

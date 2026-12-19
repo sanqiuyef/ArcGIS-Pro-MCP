@@ -37,7 +37,7 @@ namespace ArcGISProMCP.Commands
 
         // Runs in Pro's own Python. The user's code arrives in a file, so its
         // size and quoting never meet the tool's expression parameter.
-        private const string Runner = """
+        internal const string Runner = """
 import ast, contextlib, io, json, sys, time, traceback, types
 
 def _arcgis_mcp_run(path, reset, timeout=600):
@@ -175,6 +175,31 @@ def _arcgis_mcp_run(path, reset, timeout=600):
             {
                 try { File.Delete(path); } catch { /* a leftover temp file is harmless */ }
             }
+        }
+
+        /// <summary>
+        /// Run a Python script file through the same Calculate Value runner and
+        /// return its JSON result string. Used by tools that exchange their
+        /// payload through files, so the runner's print/size caps do not apply.
+        /// </summary>
+        internal static async Task<string> RunCodeFileAsync(
+            string path, bool reset = true, int timeout = 600)
+        {
+            var expression = $"_arcgis_mcp_run(r\"{path}\", {(reset ? "True" : "False")}, {timeout})";
+            var result = await Geoprocessing.ExecuteToolAsync(
+                "management.CalculateValue",
+                Geoprocessing.MakeValueArray(expression, Runner, "String"),
+                null, null, null,
+                GPExecuteToolFlags.RefreshProjectItems).ConfigureAwait(false);
+            if (result.IsFailed)
+            {
+                var why = result.ErrorMessages != null && result.ErrorMessages.Any()
+                    ? string.Join("; ", result.ErrorMessages.Select(m => Clean(m.Text)))
+                    : "no error text";
+                throw new InvalidOperationException(
+                    "ArcGIS Pro could not run the Python script: " + why);
+            }
+            return result.ReturnValue ?? "{}";
         }
 
         // Pro prefixes each traceback line of a tool error with a byte-order mark.

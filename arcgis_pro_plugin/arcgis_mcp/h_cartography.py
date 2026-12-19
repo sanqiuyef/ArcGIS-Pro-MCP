@@ -71,3 +71,111 @@ def style_layer(params):
 def create_layout_from_template(params):
     """Create a layout from a .pagx template or a blank page."""
     _addin_only("create_layout_from_template")
+
+
+@command("ensure_project", GROUP)
+def ensure_project(params):
+    """Open an existing .aprx or create one if missing."""
+    _addin_only("ensure_project")
+
+
+@command("add_layer_styled", GROUP)
+def add_layer_styled(params):
+    """Add a map layer with transparency, blend mode and position options."""
+    _addin_only("add_layer_styled")
+
+
+@command("classify_values", GROUP)
+def classify_values(params):
+    """Skew-aware adaptive breaks for a numeric sample."""
+    _addin_only("classify_values")
+
+
+@command("get_thematic_preset", GROUP)
+def get_thematic_preset(params):
+    """Resolve a thematic map preset by ID or alias."""
+    _addin_only("get_thematic_preset")
+
+
+@command("get_landcover_table", GROUP)
+def get_landcover_table(params):
+    """Land-cover classes as unique-value colour rows."""
+    _addin_only("get_landcover_table")
+
+
+@command("sample_palette", GROUP)
+def sample_palette(params):
+    """Interpolate a publication palette to N RGB classes."""
+    _addin_only("sample_palette")
+
+
+@command("run_map_qa", GROUP)
+def run_map_qa(params):
+    """Run the academic cartography QA rules."""
+    _addin_only("run_map_qa")
+
+
+@command("cloud_cache_stats", GROUP)
+def cloud_cache_stats(params):
+    """Inspect the GeoCarto raster hot-cache directory."""
+    _addin_only("cloud_cache_stats")
+
+
+@command("optimize_layout", GROUP)
+def optimize_layout(params):
+    """Collision-free journal layout placement."""
+    _addin_only("optimize_layout")
+
+
+@command("render_academic_map", GROUP)
+def render_academic_map(params):
+    """Plan or render an academic figure."""
+    _addin_only("render_academic_map")
+
+
+@command("list_academic_templates", GROUP)
+def list_academic_templates(params):
+    """List GeoCarto academic templates and composite presets."""
+    _addin_only("list_academic_templates")
+
+
+@command("analyze_water_context", GROUP)
+def analyze_water_context(params):
+    """Detect coastal/lake context and recommend basemaps."""
+    _addin_only("analyze_water_context")
+
+
+@command("plan_multipanel_layout", GROUP)
+def plan_multipanel_layout(params):
+    """Plan multi-panel academic layouts."""
+    _addin_only("plan_multipanel_layout")
+
+
+@command("get_spatial_stats_symbology", GROUP)
+def get_spatial_stats_symbology(params):
+    """Return CIM symbology for spatial statistics and rivers."""
+    _addin_only("get_spatial_stats_symbology")
+
+
+@command("discover_local_data", GROUP)
+def discover_local_data(params):
+    """Find offline GIS datasets and custom COG catalogs."""
+    _addin_only("discover_local_data")
+
+
+@command("fetch_admin_boundary", GROUP)
+def fetch_admin_boundary(params):
+    """Fetch Chinese administrative boundaries from DataV."""
+    _addin_only("fetch_admin_boundary")
+
+
+@command("analyze_spatiotemporal_evolution", GROUP)
+def analyze_spatiotemporal_evolution(params):
+    """Analyze multi-period spatial evolution."""
+    _addin_only("analyze_spatiotemporal_evolution")
+
+
+@command("generate_terrain_profile", GROUP)
+def generate_terrain_profile(params):
+    """Generate an A-A' terrain profile."""
+    _addin_only("generate_terrain_profile")

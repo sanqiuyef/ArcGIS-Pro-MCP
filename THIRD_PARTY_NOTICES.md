@@ -14,9 +14,23 @@ Ported files (C# add-in, `addin/ArcGISProMCP/GeoCarto/`):
 - `MultipanelLayoutBuilder.cs`
 - `LayoutEditEngine.cs`
 
-Adapted in `addin/ArcGISProMCP/Commands/GeoCartoCommands.cs`: GeoCarto's HTTP
-bridge operations are registered as MCP commands in this add-in's command
-router instead of running a second HTTP server.
+Vendored Python engine (`addin/ArcGISProMCP/GeoCarto/python/geocarto_pro/`),
+embedded in the add-in and extracted at run time:
+
+- the `geocarto_pro` package (`mcp_server.py`, `classify_engine.py`,
+  `cartography_presets.py`, `cartography_rules.py`, `map_qa_checker.py`,
+  `layout_optimizer.py`, `standalone_renderer.py`, `template_presets.py`,
+  `terrain_profile.py`, `water_context.py`, `spatial_evolution.py`,
+  `admin_boundary_engine.py`, `cloud_data_engine.py`, `pro_http_bridge.py`,
+  `_paths.py`, `__init__.py`)
+- `assets/academic-templates.json`, `assets/cartography-rules.json`,
+  `assets/china-water-context.json`, `assets/journal-presets.json`
+
+Adapted in `addin/ArcGISProMCP/Commands/GeoCartoCommands.cs` and
+`GeoCartoPythonCommands.cs`: GeoCarto's HTTP bridge operations are registered as
+MCP commands in this add-in's command router instead of running a second HTTP
+server; the Python tools run in ArcGIS Pro's own Python through
+`management.CalculateValue`.
 
 GeoCarto-Pro is distributed under the MIT License:
 

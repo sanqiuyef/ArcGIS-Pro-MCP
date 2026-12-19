@@ -145,6 +145,7 @@ TYPE_ANNOTATIONS = {
     "list[int]": "list[int]",
     "list[float]": "list[float]",
     "list[dict]": "list[dict]",
+    "list[list]": "list[list]",
 }
 
 

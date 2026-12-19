@@ -32,7 +32,7 @@ falls through three layers, and takes the fastest one that can answer it:
 
 | | | |
 |---|---|---|
-| **1** | **123 named tools**, written in C# | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 121 of them execute inside ArcGIS Pro's own process, most in about **9 ms** each. |
+| **1** | **141 named tools** | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 123 are C# commands that execute inside ArcGIS Pro's own process, most in about **9 ms** each; 16 cartography algorithms run in Pro's own Python through Calculate Value. |
 | **2** | **Every geoprocessing tool** | `run_geoprocessing_tool` runs any of Pro's ~2,000 tools by name, with named parameters rather than a positional list to miscount. Still in-process, still C#. |
 | **3** | **Arbitrary arcpy** | `execute_arcpy_code` hands Python straight to arcpy in the running application, with the open project available. Whatever the layers above have no tool for, this reaches. |
 
@@ -302,7 +302,7 @@ connected, and the last error.
 
 <!-- TOOLS:START -->
 
-**123 tools.** Anything not listed is still reachable through `run_geoprocessing_tool` or `execute_arcpy_code`.
+**141 tools.** Anything not listed is still reachable through `run_geoprocessing_tool` or `execute_arcpy_code`.
 
 ### Session and project (14)
 
@@ -447,7 +447,7 @@ connected, and the last error.
 | `preview_layout` 🖼️ | Render a layout to a temporary image and return it, without writing a file -- use it to visually check a layout while building it |
 | `export_map_series` | Export a layout's map series (map book) to a multi-page PDF |
 
-### Cartography (9)
+### Cartography (27)
 
 | Tool | What it does |
 |---|---|
@@ -460,6 +460,24 @@ connected, and the last error.
 | `save_layout_template` | Save a live layout as a reusable .pagx template |
 | `style_layer` | Apply an academic CIM style to a layer: classified/unique/stretch raster, outline/unique/graduated/hatch polygons, point markers and line symbols, with optional labels, transparency and blend mode |
 | `create_layout_from_template` | Create a layout from a .pagx template (or a blank page at the given millimetre size) and open it |
+| `ensure_project` | Open an existing .aprx or create one if missing, optionally switching away from the currently open project |
+| `add_layer_styled` | Add data or a service URL to a map with cartography options: layer name, visibility, transparency, blend mode (e.g |
+| `classify_values` | Run the T01 adaptive classification engine on a numeric sample and return breaks, labels, method_used, skewness and capped |
+| `get_thematic_preset` | Resolve a thematic map preset by canonical ID or Chinese/English alias |
+| `get_landcover_table` | Return land-cover classes as unique_values rows [[code, label, [r,g,b]], ...] |
+| `sample_palette` | Linearly interpolate a publication palette to exactly n_classes RGB triples |
+| `run_map_qa` | Run all twelve academic cartography QA rules on a figure specification; set as_markdown=true to also append the Markdown verification table |
+| `cloud_cache_stats` | Return cache statistics for a GeoCarto raster hot-cache directory |
+| `optimize_layout` | Run the adaptive journal layout optimizer (T05) for a polygon set or a built-in sample kind; returns placements, metrics and QA layout metadata |
+| `render_academic_map` | Run the standalone academic renderer in plan mode (deterministic JSON blueprint: classification, layout, QA, live steps) or live mode (plan first, then create/assemble/style and export in the open ArcGIS Pro session through the in-process Pro SDK) |
+| `list_academic_templates` | List the academic render templates (page geometry, language/font defaults, template_style) plus composite study-area presets |
+| `analyze_water_context` | Detect coastal ocean or major inland water bodies from a WGS84 bbox and recommend the basemap stack |
+| `plan_multipanel_layout` | Plan publication-grade multi-panel layouts: study triple, pair with connectors, inset or small-multiples grid with outer-edge graticules |
+| `get_spatial_stats_symbology` | Return ready-to-apply CIM symbology for Gi_Bin hotspots, LISA COType, GWR diverging values, ordered rivers, seats and the ten-dash line |
+| `discover_local_data` | Discover offline GIS datasets under a local data directory and inspect configured custom COG catalog URLs |
+| `fetch_admin_boundary` | Fetch Chinese province/city/county boundaries from DataV GeoAtlas (or an explicit local file) and export them in the requested CRS |
+| `analyze_spatiotemporal_evolution` | Analyze multi-period rasters or weighted points: expansion ratios, weighted centroid tracks, 1-sigma standard deviational ellipses and optional Gaussian KDE grids |
+| `generate_terrain_profile` | Generate a publication-grade A-A' terrain profile from a DEM GeoTIFF or offline distance/elevation arrays; returns statistics and optional SVG/PNG |
 
 ### Raster (6)
 
@@ -552,10 +570,15 @@ earlier all-Python version had to hand work to Pro's Python thread and wait,
 which took around 28 seconds per call. The add-in uses `QueuedTask.Run`
 directly: **9 ms**.
 
-Two of the 123 tools stay on the Python side: `get_pump_status` and
-`stop_pump`, which report on the optional Python bridge's own dispatcher. That
-bridge (127.0.0.1:6521) is now only a fallback for `execute_arcpy_code`, used
-if Calculate Value ever stops running code; nothing needs to start it.
+Two of the 141 tools stay on the optional Python bridge: `get_pump_status` and
+`stop_pump`, which report on that bridge's own dispatcher. The bridge
+(127.0.0.1:6521) is now only a fallback for `execute_arcpy_code`, used if
+Calculate Value ever stops running code; nothing needs to start it.
+
+Sixteen further tools -- the GeoCarto-Pro cartography engine -- also run in
+ArcGIS Pro's Python, but through the add-in's own Calculate Value runner rather
+than that bridge. Their code and JSON presets are embedded in the add-in and
+extracted once to `%LOCALAPPDATA%\ArcGIS-MCP\geocarto`.
 
 More detail in [docs/](docs/).
 
@@ -600,10 +623,11 @@ Releases up to v1.0 were MIT and stay MIT — that grant cannot be withdrawn. Th
 dual licence applies from v1.1. [NOTICE](NOTICE) carries the copyright and an
 AGPL Section 7 permission for linking with the ArcGIS Pro SDK.
 
-The nine **Cartography** tools are ported from **GeoCarto-Pro** (MIT,
-<https://github.com/kongchenxu792-cell/GeoCarto-Pro>): its Pro SDK layout
-engine runs in-process here, without GeoCarto's separate HTTP bridge. See
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the files and licence text.
+The **Cartography** tools are ported from **GeoCarto-Pro** (MIT,
+<https://github.com/kongchenxu792-cell/GeoCarto-Pro>): its Pro SDK layout engine
+runs in-process here, and its offline Python cartography engine is embedded and
+executed by Pro's own Python — neither needs GeoCarto's separate HTTP bridge.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the files and licence text.
 
 ---
 

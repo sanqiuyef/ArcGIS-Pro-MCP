@@ -120,6 +120,18 @@
     -->
     <EmbeddedResource Include="Resources\tools.json"
                       Condition="Exists('Resources\tools.json')" />
+    <!--
+      GeoCarto-Pro's Python cartography engine (MIT) and its JSON presets.
+      Extracted once under %LOCALAPPDATA%\ArcGIS-MCP\geocarto and executed by
+      Pro's own Python through management.CalculateValue, so the rich offline
+      algorithms ship inside the single .esriAddinX.
+    -->
+    <EmbeddedResource Include="GeoCarto\python\geocarto_pro\*.py">
+      <LogicalName>geocarto/geocarto_pro/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="GeoCarto\python\geocarto_pro\assets\*.json">
+      <LogicalName>geocarto/geocarto_pro/assets/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <!--

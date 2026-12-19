@@ -9,7 +9,8 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CARTGRAPHY = {
+CARTOGRAPHY = {
+    # GeoCarto C# Pro SDK operations
     "assemble_academic_layout",
     "assemble_multipanel_layout",
     "inspect_layout",
@@ -19,6 +20,25 @@ CARTGRAPHY = {
     "save_layout_template",
     "style_layer",
     "create_layout_from_template",
+    "ensure_project",
+    "add_layer_styled",
+    # GeoCarto offline Python cartography engine
+    "classify_values",
+    "get_thematic_preset",
+    "get_landcover_table",
+    "sample_palette",
+    "run_map_qa",
+    "cloud_cache_stats",
+    "optimize_layout",
+    "render_academic_map",
+    "list_academic_templates",
+    "analyze_water_context",
+    "plan_multipanel_layout",
+    "get_spatial_stats_symbology",
+    "discover_local_data",
+    "fetch_admin_boundary",
+    "analyze_spatiotemporal_evolution",
+    "generate_terrain_profile",
 }
 
 
@@ -26,12 +46,15 @@ def csharp_commands():
     names = set()
     for path in (ROOT / "addin" / "ArcGISProMCP" / "Commands").glob("*.cs"):
         text = path.read_text(encoding="utf-8")
-        names.update(re.findall(r'CommandRouter\.Register(?:Async)?\(\s*"([a-z_0-9]+)"', text))
+        names.update(re.findall(
+            r'CommandRouter\.Register(?:Async)?\(\s*"([a-z_0-9]+)"', text))
+        if path.name == "GeoCartoPythonCommands.cs":
+            names.update(re.findall(r'\bAdd\("([a-z_0-9]+)",', text))
     return names
 
 
 def test_cartography_tools_have_csharp_commands():
-    missing = sorted(CARTGRAPHY - csharp_commands())
+    missing = sorted(CARTOGRAPHY - csharp_commands())
     assert not missing, f"Cartography tools without a C# command: {missing}"
 
 
@@ -44,7 +67,20 @@ def test_geocarto_sources_are_present():
     assert wrapper.is_file()
 
 
+def test_geocarto_python_engine_is_present():
+    package = ROOT / "addin" / "ArcGISProMCP" / "GeoCarto" / "python" / "geocarto_pro"
+    assert (package / "mcp_server.py").is_file()
+    for asset in ("academic-templates.json", "cartography-rules.json",
+                  "china-water-context.json", "journal-presets.json"):
+        assert (package / "assets" / asset).is_file(), asset
+    csproj = (ROOT / "addin" / "ArcGISProMCP" / "ArcGISProMCP.csproj").read_text(
+        encoding="utf-8")
+    assert "GeoCarto\\python\\geocarto_pro\\*.py" in csproj
+    assert "GeoCarto\\python\\geocarto_pro\\assets\\*.json" in csproj
+
+
 if __name__ == "__main__":
     test_cartography_tools_have_csharp_commands()
     test_geocarto_sources_are_present()
-    print(f"OK -- {len(CARTGRAPHY)} cartography commands registered in C#")
+    test_geocarto_python_engine_is_present()
+    print(f"OK -- {len(CARTOGRAPHY)} cartography commands registered in C#")
