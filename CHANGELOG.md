@@ -48,8 +48,8 @@ the MCP handshake all report.
   `get_spatial_stats_symbology`, `discover_local_data`, `fetch_admin_boundary`,
   `analyze_spatiotemporal_evolution` and `generate_terrain_profile`. The package
   and its four JSON presets are embedded in the add-in, extracted once to
-  `%LOCALAPPDATA%\ArcGIS-MCP\geocarto`, and run in Pro's own Python through
-  `management.CalculateValue`. The catalog grows to 141 tools.
+  `%LOCALAPPDATA%\ArcGIS-MCP\geocarto`, and run with Pro's bundled python.exe in
+  a child process. The catalog grows to 141 tools.
 - **`scripts/check_gp_parameters.py`** compares the embedded order against the
   real signatures and runs keyword-argument calls on the tools in use. Needs
   ArcGIS Pro's Python; reports the tools whose order shifts a value.

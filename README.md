@@ -32,7 +32,7 @@ falls through three layers, and takes the fastest one that can answer it:
 
 | | | |
 |---|---|---|
-| **1** | **141 named tools** | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 123 are C# commands that execute inside ArcGIS Pro's own process, most in about **9 ms** each; 16 cartography algorithms run in Pro's own Python through Calculate Value. |
+| **1** | **141 named tools** | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 123 are C# commands that execute inside ArcGIS Pro's own process, most in about **9 ms** each; 16 cartography algorithms run with Pro's bundled Python in a child process. |
 | **2** | **Every geoprocessing tool** | `run_geoprocessing_tool` runs any of Pro's ~2,000 tools by name, with named parameters rather than a positional list to miscount. Still in-process, still C#. |
 | **3** | **Arbitrary arcpy** | `execute_arcpy_code` hands Python straight to arcpy in the running application, with the open project available. Whatever the layers above have no tool for, this reaches. |
 
@@ -576,9 +576,9 @@ Two of the 141 tools stay on the optional Python bridge: `get_pump_status` and
 Calculate Value ever stops running code; nothing needs to start it.
 
 Sixteen further tools -- the GeoCarto-Pro cartography engine -- also run in
-ArcGIS Pro's Python, but through the add-in's own Calculate Value runner rather
-than that bridge. Their code and JSON presets are embedded in the add-in and
-extracted once to `%LOCALAPPDATA%\ArcGIS-MCP\geocarto`.
+ArcGIS Pro's Python, but with Pro's bundled python.exe in a child process
+rather than through that bridge. Their code and JSON presets are embedded in
+the add-in and extracted once to `%LOCALAPPDATA%\ArcGIS-MCP\geocarto`.
 
 More detail in [docs/](docs/).
 

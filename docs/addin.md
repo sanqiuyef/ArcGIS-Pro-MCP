@@ -97,8 +97,8 @@ Two of the 141:
 Calculate Value (below), and goes to the Python bridge only if that fails.
 
 The 16 GeoCarto-Pro cartography tools also run in Python inside Pro, but not on
-that bridge: they use the same Calculate Value runner and their package is
-embedded in the add-in (see `GeoCartoPythonCommands.cs`).
+that bridge: they run with Pro's bundled python.exe in a child process and
+their package is embedded in the add-in (see `GeoCartoPythonCommands.cs`).
 
 A command the add-in does not know is forwarded to the Python bridge on 6521,
 which reports clearly if that bridge is not running. The add-in does not

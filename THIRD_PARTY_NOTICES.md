@@ -29,8 +29,8 @@ embedded in the add-in and extracted at run time:
 Adapted in `addin/ArcGISProMCP/Commands/GeoCartoCommands.cs` and
 `GeoCartoPythonCommands.cs`: GeoCarto's HTTP bridge operations are registered as
 MCP commands in this add-in's command router instead of running a second HTTP
-server; the Python tools run in ArcGIS Pro's own Python through
-`management.CalculateValue`.
+server; the Python tools run with ArcGIS Pro's bundled python.exe in a child
+process.
 
 GeoCarto-Pro is distributed under the MIT License:
 

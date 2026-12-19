@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using ArcGISProMCP.Bridge;
 using GeoCartoBridge;
@@ -13,16 +15,16 @@ using GeoCartoBridge;
 namespace ArcGISProMCP.Commands
 {
     /// <summary>
-    /// GeoCarto-Pro's offline Python cartography engine (MIT), run inside
-    /// ArcGIS Pro's own Python through the same Calculate Value runner that
-    /// powers execute_arcpy_code.
+    /// GeoCarto-Pro's offline Python cartography engine (MIT), run with
+    /// ArcGIS Pro's own bundled Python (python.exe) in a child process.
     ///
     /// The package and its JSON presets are embedded in this assembly and
     /// extracted once to %LOCALAPPDATA%\ArcGIS-MCP\geocarto. Each command
     /// writes its arguments to a request file, lets GeoCarto's own MCP tool
-    /// dispatcher validate and execute the named tool in Pro's Python, and
-    /// reads the JSON result back from a file (so result size never meets
-    /// the runner's print or repr caps). No second HTTP server is involved.
+    /// dispatcher validate and execute the named tool, and reads the JSON
+    /// result back from a result file (so result size is never capped).
+    /// The engine needs no current-project handle, so a child process is
+    /// enough and no second HTTP server is involved.
     /// </summary>
     internal static class GeoCartoPythonCommands
     {
@@ -120,15 +122,13 @@ namespace ArcGISProMCP.Commands
                 });
                 File.WriteAllText(scriptPath, script, new UTF8Encoding(false));
 
-                var runnerJson = await PythonCommands
-                    .RunCodeFileAsync(scriptPath, true, TimeoutSeconds)
+                await RunPythonProcessAsync(scriptPath, job, tool, resultPath)
                     .ConfigureAwait(false);
 
                 if (!File.Exists(resultPath))
                 {
                     throw new InvalidOperationException(
-                        "'" + tool + "' did not produce a result. Runner returned: "
-                        + (runnerJson.Length > 2000 ? runnerJson.Substring(0, 2000) : runnerJson));
+                        "'" + tool + "' did not produce a result file.");
                 }
 
                 using (var document = JsonDocument.Parse(
@@ -154,6 +154,91 @@ namespace ArcGISProMCP.Commands
             finally
             {
                 try { Directory.Delete(job, true); } catch { /* a leftover job dir is harmless */ }
+            }
+        }
+
+        // ------------------------------------------------------------- Python process ----
+
+        private static string FindProPython()
+        {
+            try
+            {
+                var corePath = typeof(ArcGIS.Core.CIM.CIMColor).Assembly.Location;
+                var proBin = string.IsNullOrEmpty(corePath) ? null : Path.GetDirectoryName(corePath);
+                if (!string.IsNullOrEmpty(proBin))
+                {
+                    var envs = Path.Combine(proBin, "Python", "envs");
+                    var standard = Path.Combine(envs, "arcgispro-py3", "python.exe");
+                    if (File.Exists(standard)) return standard;
+                    if (Directory.Exists(envs))
+                    {
+                        var other = Directory.GetDirectories(envs)
+                            .Select(dir => Path.Combine(dir, "python.exe"))
+                            .FirstOrDefault(File.Exists);
+                        if (other != null) return other;
+                    }
+                }
+            }
+            catch
+            {
+                // fall through to the one clear error
+            }
+            throw new InvalidOperationException(
+                "Could not find ArcGIS Pro's Python (python.exe) under the Pro installation.");
+        }
+
+        private static string QuoteArg(string value)
+        {
+            return "\"" + (value ?? "").Replace("\"", "\\\"") + "\"";
+        }
+
+        private static async Task RunPythonProcessAsync(
+            string scriptPath, string job, string tool, string resultPath)
+        {
+            var python = FindProPython();
+            var start = new ProcessStartInfo
+            {
+                FileName = python,
+                Arguments = QuoteArg(scriptPath),
+                WorkingDirectory = job,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            start.Environment["PYTHONUTF8"] = "1";
+            start.Environment["PYTHONIOENCODING"] = "utf-8";
+
+            using (var process = new Process { StartInfo = start })
+            {
+                process.Start();
+                var stdoutTask = process.StandardOutput.ReadToEndAsync();
+                var stderrTask = process.StandardError.ReadToEndAsync();
+                using (var timeout = new CancellationTokenSource(
+                           TimeSpan.FromSeconds(TimeoutSeconds)))
+                {
+                    try
+                    {
+                        await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        try { if (!process.HasExited) process.Kill(true); } catch { }
+                        throw new InvalidOperationException(
+                            "'" + tool + "' timed out after " + TimeoutSeconds + " s.");
+                    }
+                }
+                var stdout = await stdoutTask.ConfigureAwait(false);
+                var stderr = await stderrTask.ConfigureAwait(false);
+                if (!File.Exists(resultPath))
+                {
+                    var detail = (stderr + "\n" + stdout).Trim();
+                    if (detail.Length > 3000)
+                        detail = detail.Substring(detail.Length - 3000);
+                    throw new InvalidOperationException(
+                        "'" + tool + "' did not produce a result (Python exit code "
+                        + process.ExitCode + "). " + detail);
+                }
             }
         }
 
