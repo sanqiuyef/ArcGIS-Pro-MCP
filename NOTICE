@@ -10,6 +10,10 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 
+Third-party components: the academic cartography commands are ported in part
+from GeoCarto-Pro (MIT License, Copyright (c) 2026 GeoCarto-Pro Contributors).
+See THIRD_PARTY_NOTICES.md for the files and the full MIT licence text.
+
 
 ADDITIONAL PERMISSION UNDER AGPL-3.0 SECTION 7
 ----------------------------------------------

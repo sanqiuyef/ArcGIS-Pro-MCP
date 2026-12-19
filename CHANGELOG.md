@@ -34,6 +34,13 @@ the MCP handshake all report.
 
 ### Added
 
+- **Academic cartography tools, ported from GeoCarto-Pro.** Nine C# commands
+  now run inside the add-in without GeoCarto's separate HTTP bridge:
+  `assemble_academic_layout`, `assemble_multipanel_layout`, `inspect_layout`,
+  `tweak_layout_element`, `batch_tweak_layout`, `add_layout_picture_card`,
+  `save_layout_template`, `style_layer` and `create_layout_from_template`.
+  Their Pro SDK sources live under `addin/ArcGISProMCP/GeoCarto/` and are
+  wired in `GeoCartoCommands.cs`; the catalog grows to 123 tools.
 - **`scripts/check_gp_parameters.py`** compares the embedded order against the
   real signatures and runs keyword-argument calls on the tools in use. Needs
   ArcGIS Pro's Python; reports the tools whose order shifts a value.

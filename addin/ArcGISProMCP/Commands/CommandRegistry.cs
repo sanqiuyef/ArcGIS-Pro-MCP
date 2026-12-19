@@ -14,6 +14,7 @@ namespace ArcGISProMCP.Commands
             DataCommands.Register();
             SymbologyCommands.Register();
             LayoutCommands.Register();
+            GeoCartoCommands.Register();
             CatalogCommands.Register();
             MapCommands.Register();
             EditCommands.Register();

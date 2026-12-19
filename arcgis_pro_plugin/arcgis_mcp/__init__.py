@@ -20,6 +20,7 @@ HANDLER_MODULES = (
     "h_geoprocessing",
     "h_symbology",
     "h_layout",
+    "h_cartography",
     "h_view",
     "h_raster",
     "h_catalog",

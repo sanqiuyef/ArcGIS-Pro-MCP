@@ -32,7 +32,7 @@ falls through three layers, and takes the fastest one that can answer it:
 
 | | | |
 |---|---|---|
-| **1** | **114 named tools**, written in C# | Layers, attributes, selections, symbology, layouts, rasters, editing — the work of an ordinary day. 112 of them execute inside ArcGIS Pro's own process, in about **9 ms** each. |
+| **1** | **123 named tools**, written in C# | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 121 of them execute inside ArcGIS Pro's own process, most in about **9 ms** each. |
 | **2** | **Every geoprocessing tool** | `run_geoprocessing_tool` runs any of Pro's ~2,000 tools by name, with named parameters rather than a positional list to miscount. Still in-process, still C#. |
 | **3** | **Arbitrary arcpy** | `execute_arcpy_code` hands Python straight to arcpy in the running application, with the open project available. Whatever the layers above have no tool for, this reaches. |
 
@@ -302,7 +302,7 @@ connected, and the last error.
 
 <!-- TOOLS:START -->
 
-**114 tools.** Anything not listed is still reachable through `run_geoprocessing_tool` or `execute_arcpy_code`.
+**123 tools.** Anything not listed is still reachable through `run_geoprocessing_tool` or `execute_arcpy_code`.
 
 ### Session and project (14)
 
@@ -447,6 +447,20 @@ connected, and the last error.
 | `preview_layout` 🖼️ | Render a layout to a temporary image and return it, without writing a file -- use it to visually check a layout while building it |
 | `export_map_series` | Export a layout's map series (map book) to a multi-page PDF |
 
+### Cartography (9)
+
+| Tool | What it does |
+|---|---|
+| `assemble_academic_layout` | Assemble a native, editable academic layout: double neatline, title, legend, scale bar, north arrow, optional locator map, graticule, notes and connector lines |
+| `assemble_multipanel_layout` | Assemble a multi-panel academic layout from panel descriptions: study triple/pair/inset or a small-multiples grid, with shared legend, scale bars, north arrows, connector lines and optional outer neatline |
+| `inspect_layout` | Inspect a layout element by element: name, type, coordinates, font and size, scalebar/legend/north-arrow/graticule settings |
+| `tweak_layout_element` | Edit one existing layout element in place without re-assembling the page: move/resize/retext/toggle visibility plus typography, scalebar, north-arrow, legend and graticule styling |
+| `batch_tweak_layout` | Apply several in-place layout edits in a single transaction |
+| `add_layout_picture_card` | Embed a local image on a layout at an exact millimetre rectangle, optionally behind a framed card for profiles or charts |
+| `save_layout_template` | Save a live layout as a reusable .pagx template |
+| `style_layer` | Apply an academic CIM style to a layer: classified/unique/stretch raster, outline/unique/graduated/hatch polygons, point markers and line symbols, with optional labels, transparency and blend mode |
+| `create_layout_from_template` | Create a layout from a .pagx template (or a blank page at the given millimetre size) and open it |
+
 ### Raster (6)
 
 | Tool | What it does |
@@ -538,7 +552,7 @@ earlier all-Python version had to hand work to Pro's Python thread and wait,
 which took around 28 seconds per call. The add-in uses `QueuedTask.Run`
 directly: **9 ms**.
 
-Two of the 114 tools stay on the Python side: `get_pump_status` and
+Two of the 123 tools stay on the Python side: `get_pump_status` and
 `stop_pump`, which report on the optional Python bridge's own dispatcher. That
 bridge (127.0.0.1:6521) is now only a fallback for `execute_arcpy_code`, used
 if Calculate Value ever stops running code; nothing needs to start it.
@@ -585,6 +599,11 @@ free.
 Releases up to v1.0 were MIT and stay MIT — that grant cannot be withdrawn. The
 dual licence applies from v1.1. [NOTICE](NOTICE) carries the copyright and an
 AGPL Section 7 permission for linking with the ArcGIS Pro SDK.
+
+The nine **Cartography** tools are ported from **GeoCarto-Pro** (MIT,
+<https://github.com/kongchenxu792-cell/GeoCarto-Pro>): its Pro SDK layout
+engine runs in-process here, without GeoCarto's separate HTTP bridge. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the files and licence text.
 
 ---
 
