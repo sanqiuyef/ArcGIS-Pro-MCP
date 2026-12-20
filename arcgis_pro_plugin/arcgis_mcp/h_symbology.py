@@ -297,3 +297,11 @@ def get_layer_symbology(params):
     except Exception:
         pass
     return data
+
+
+@command("inspect_raster_symbology", GROUP)
+def inspect_raster_symbology(params):
+    """Read a raster layer's colorizer (class breaks, unique values, colors, stretch)."""
+    raise NotImplementedError(
+        "'inspect_raster_symbology' is implemented by the ArcGIS Pro MCP add-in."
+    )

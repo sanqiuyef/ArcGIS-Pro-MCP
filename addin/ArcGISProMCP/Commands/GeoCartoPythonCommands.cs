@@ -30,7 +30,7 @@ namespace ArcGISProMCP.Commands
     {
         private const string Group = "cartography";
         private const string ResourcePrefix = "geocarto/";
-        private const string EngineVersion = "0.8.1+arcgispro-mcp.2";
+        private const string EngineVersion = "0.8.1+arcgispro-mcp.3";
         private const int TimeoutSeconds = 600;
 
         private static readonly object ExtractGate = new object();
@@ -41,7 +41,9 @@ namespace ArcGISProMCP.Commands
             Add("get_thematic_preset", "Resolve a thematic pattern preset by ID or alias.");
             Add("get_landcover_table", "Land-cover classes as unique-value colour rows.");
             Add("sample_palette", "Interpolate a publication palette to N RGB classes.");
-            Add("run_map_qa", "Run the twelve academic cartography QA rules.");
+            Add("run_map_qa", "Run the 24 academic cartography QA rules.");
+            Add("academic_preflight", "Inspect a real layout and run the 24 QA rules.");
+            Add("check_figure_consistency", "Compare extent/breaks/colors across a figure series.");
             Add("cloud_cache_stats", "Inspect the GeoCarto raster hot-cache directory.");
             Add("optimize_layout", "Collision-free journal layout placement (T05).");
             Add("render_academic_map", "Plan an academic figure (or drive the live bridge).");
@@ -65,7 +67,46 @@ namespace ArcGISProMCP.Commands
         {
             if (tool == "render_academic_map")
                 return await RunRenderAcademicAsync(parameters).ConfigureAwait(false);
+            if (tool == "academic_preflight")
+                return await RunAcademicPreflightAsync(parameters).ConfigureAwait(false);
             return await RunToolAsync(tool, parameters.Root).ConfigureAwait(false);
+        }
+
+        private static async Task<object> RunAcademicPreflightAsync(Params parameters)
+        {
+            var root = parameters.Root;
+            var body = root.ValueKind == JsonValueKind.Object ? root : default(JsonElement);
+            object inspected;
+            object broken;
+            var ops = new ProOperations();
+            try
+            {
+                var inspectBody = body.ValueKind == JsonValueKind.Object
+                    ? body
+                    : JsonSerializer.SerializeToElement(new Dictionary<string, object>());
+                inspected = await ops.InspectLayoutAsync(inspectBody).ConfigureAwait(false);
+                broken = await ops.ListBrokenSourcesAsync().ConfigureAwait(false);
+            }
+            catch (BridgeException error)
+            {
+                throw new InvalidOperationException(
+                    $"{error.Code}: {error.Message}", error);
+            }
+            var merged = new JsonObject
+            {
+                ["layout"] = JsonNode.Parse(JsonSerializer.Serialize(inspected)),
+                ["broken_sources"] = JsonNode.Parse(JsonSerializer.Serialize(broken)),
+            };
+            if (body.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var key in new[] { "profile", "spec", "output_path", "placed_width_mm", "as_markdown" })
+                {
+                    if (body.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null)
+                        merged[key] = JsonNode.Parse(value.GetRawText());
+                }
+            }
+            return await RunToolAsync(
+                "academic_preflight", JsonSerializer.SerializeToElement(merged)).ConfigureAwait(false);
         }
 
         private static async Task<object> RunToolAsync(string tool, JsonElement arguments)

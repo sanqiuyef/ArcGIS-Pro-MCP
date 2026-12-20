@@ -179,3 +179,15 @@ def analyze_spatiotemporal_evolution(params):
 def generate_terrain_profile(params):
     """Generate an A-A' terrain profile."""
     _addin_only("generate_terrain_profile")
+
+
+@command("academic_preflight", GROUP)
+def academic_preflight(params):
+    """Inspect a live layout and run the 24 academic cartography QA rules."""
+    _addin_only("academic_preflight")
+
+
+@command("check_figure_consistency", GROUP)
+def check_figure_consistency(params):
+    """Compare extent, breaks and colors across a figure series."""
+    _addin_only("check_figure_consistency")

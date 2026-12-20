@@ -595,6 +595,11 @@ CATALOG: List[Tool] = [
       "label settings.",
       LAYER, MAP_NAME),
 
+    T("inspect_raster_symbology", "Symbology",
+      "Read a raster layer's colorizer: class breaks, unique values, colors, "
+      "stretch limits and resampling.",
+      LAYER, MAP_NAME),
+
     T("list_color_ramps", "Symbology",
       "List the colour ramps available in the project.",
       P("wildcard", "str", "*", 'Name filter, e.g. "*Viridis*".'),
@@ -1048,12 +1053,28 @@ CATALOG: List[Tool] = [
       P("reverse", "bool", False, "Reverse the palette.")),
 
     T("run_map_qa", "Cartography",
-      "Run all twelve academic cartography QA rules on a figure specification; "
-      "missing layout_meta values are reported as unknown (never a pass). "
+      "Run all 24 academic cartography QA rules on a figure specification; "
+      "missing data is reported as unknown (never a pass). "
       "Set as_markdown=true to also append the Markdown verification table.",
       P("spec", "dict", REQUIRED, "Figure specification."),
       P("layout_meta", "dict", None, "Optional layout metrics."),
+      P("profile", "str", None, "Publication profile name from publication-profiles.json."),
       P("as_markdown", "bool", False, "Include a Markdown QA table.")),
+
+    T("academic_preflight", "Cartography",
+      "Inspect a live ArcGIS Pro layout and run the 24 academic cartography QA rules on "
+      "the real layout. Returns passed/failed/missing/manual lists (no score).",
+      P("layout_name", "str", None, "Layout name; omit for the active layout."),
+      P("profile", "str", None, "Publication profile from publication-profiles.json."),
+      P("spec", "dict", None, "Optional figure specification overrides."),
+      P("output_path", "str", None, "Exported PDF/PNG to inspect."),
+      P("placed_width_mm", "float", None, "Final placed width of the exported raster in mm."),
+      P("as_markdown", "bool", False, "Include a Markdown QA table.")),
+
+    T("check_figure_consistency", "Cartography",
+      "Compare page_mm, extent, breaks and colors across a figure series; no score.",
+      P("figures", "list[dict]", REQUIRED, "Figures with name and optional page_mm/extent/breaks/colors."),
+      P("fields", "list[str]", None, "Subset of page_mm, extent, breaks, colors.")),
 
     T("cloud_cache_stats", "Cartography",
       "Return cache statistics for a GeoCarto raster hot-cache directory.",

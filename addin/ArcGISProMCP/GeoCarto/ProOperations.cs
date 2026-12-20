@@ -1148,6 +1148,37 @@ namespace GeoCartoBridge
         /// millimetre placement/size, text content and visibility.  Runs on the MCT and optionally
         /// mirrors relative moves and visibility onto an existing "&lt;name&gt;_background" box.
         /// </summary>
+        // ---------------------------------------------------------------- broken sources ----
+        /// <summary>
+        /// List layers/tables whose data source is missing, as "map/layer" strings, for the
+        /// academic preflight broken-source rule.
+        /// </summary>
+        public Task<object> ListBrokenSourcesAsync()
+        {
+            return QueuedTask.Run<object>(() =>
+            {
+                var broken = new List<string>();
+                var project = RequireProject();
+                foreach (var item in project.GetItems<MapProjectItem>())
+                {
+                    var map = item.GetMap();
+                    foreach (var layer in map.GetLayersAsFlattenedList())
+                    {
+                        try
+                        {
+                            if (layer.ConnectionStatus != ConnectionStatus.Connected)
+                                broken.Add(map.Name + "/" + layer.Name);
+                        }
+                        catch (Exception ex)
+                        {
+                            broken.Add(map.Name + "/" + layer.Name + " (unchecked: " + ex.Message + ")");
+                        }
+                    }
+                }
+                return broken;
+            });
+        }
+
         // ---------------------------------------------------------------- layout/inspect ----
         /// <summary>
         /// Read every element of an existing layout (or the active layout view when no name is given)

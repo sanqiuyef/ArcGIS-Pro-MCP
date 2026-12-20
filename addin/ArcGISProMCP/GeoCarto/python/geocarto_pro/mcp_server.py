@@ -18,6 +18,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -286,6 +287,10 @@ def _build_preview(output_path, max_px):
         'preview_unavailable: Pillow is not installed and %s is %.1f MB (over the %.0f MB '
         'inline limit); install Pillow or re-export a smaller image'
         % (path.name, size / 1048576.0, PREVIEW_FALLBACK_MAX_BYTES / 1048576.0))
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _import_sibling(module_name):
@@ -563,15 +568,51 @@ class GeoCartoMCPServer:
         )
         self.register_tool(
             'run_map_qa',
-            'Run all twelve T04 academic cartography QA rules. Set as_markdown=true to append '
-            'the Markdown verification table. Missing layout_meta values return status '
-            '"unknown" (never a pass); read passed/failed/missing directly.',
+            'Run all 24 academic cartography QA rules. Set as_markdown=true to append the '
+            'Markdown verification table. Missing data returns status "unknown" (never a pass); '
+            'read passed/failed/missing/manual directly.',
             _tool_schema({
                 'spec': {'type': 'object', 'description': 'Figure specification.'},
                 'layout_meta': {'type': 'object', 'description': 'Optional layout metrics.'},
+                'profile': {'type': 'string',
+                            'description': 'Optional publication profile name from publication-profiles.json.'},
                 'as_markdown': {'type': 'boolean', 'default': False},
             }, ['spec']),
             self._tool_run_map_qa,
+        )
+        self.register_tool(
+            'academic_preflight',
+            'Inspect a live ArcGIS Pro layout and run the 24 academic cartography QA rules on the '
+            'real layout: page width, fonts and sizes, map frames, scalebars, legend items, '
+            'broken sources, panel labels and (when output_path is given) the exported PDF/PNG. '
+            'Returns passed/failed/missing/manual lists; no score.',
+            _tool_schema({
+                'layout_name': {'type': 'string',
+                                'description': 'Layout to inspect; omit for the active layout.'},
+                'profile': {'type': 'string',
+                            'description': 'Publication profile name from publication-profiles.json.'},
+                'spec': {'type': 'object', 'description': 'Optional figure specification overrides.'},
+                'output_path': {'type': 'string', 'description': 'Exported PDF/PNG to inspect.'},
+                'placed_width_mm': {'type': 'number', 'exclusiveMinimum': 0},
+                'as_markdown': {'type': 'boolean', 'default': False},
+                'layout': {'type': 'object', 'description': 'Injected by the add-in inspect_layout step.'},
+                'broken_sources': {'type': 'array', 'description': 'Injected by the add-in.'},
+            }, []),
+            self._tool_academic_preflight,
+        )
+        self.register_tool(
+            'check_figure_consistency',
+            'Compare page size / extent / breaks / colours across a series of figures. '
+            'Returns ok, differences and missing_fields; no score.',
+            _tool_schema({
+                'figures': {'type': 'array', 'minItems': 2,
+                            'items': {'type': 'object'},
+                            'description': 'Each figure: name + page_mm/extent/breaks/colors.'},
+                'fields': {'type': 'array',
+                           'items': {'type': 'string',
+                                     'enum': ['page_mm', 'extent', 'breaks', 'colors']}},
+            }, ['figures']),
+            self._tool_check_figure_consistency,
         )
         self.register_tool(
             'cloud_cache_stats',
@@ -898,11 +939,103 @@ class GeoCartoMCPServer:
     @staticmethod
     def _tool_run_map_qa(arguments):
         qa = _import_sibling('map_qa_checker')
-        report = qa.run_map_qa(arguments['spec'], arguments.get('layout_meta'))
+        profile = None
+        if arguments.get('profile'):
+            profile = _import_sibling('cartography_rules').get_publication_profile(
+                arguments['profile'])
+        report = qa.run_map_qa(arguments['spec'], arguments.get('layout_meta'), profile)
         if arguments.get('as_markdown', False):
             report = dict(report)
             report['markdown'] = qa.format_qa_markdown(report)
         return report
+
+    @staticmethod
+    def _tool_academic_preflight(arguments):
+        qa = _import_sibling('map_qa_checker')
+        layout = arguments.get('layout')
+        if not isinstance(layout, dict) or not isinstance(layout.get('elements'), list):
+            raise MCPToolError(
+                'academic_preflight requires the ArcGIS Pro add-in inspect_layout step '
+                '(layout data is missing)')
+        spec = dict(arguments.get('spec') or {})
+        profile = None
+        if arguments.get('profile'):
+            profile = _import_sibling('cartography_rules').get_publication_profile(
+                arguments['profile'])
+        elements = layout.get('elements') or []
+        layout_meta = {
+            'elements': elements,
+            'broken_sources': arguments.get('broken_sources', []),
+        }
+        width = layout.get('page_width_mm')
+        height = layout.get('page_height_mm')
+        if _is_number(width) and _is_number(height):
+            layout_meta['page_mm'] = [float(width), float(height)]
+        frames = [e for e in elements if isinstance(e, dict) and e.get('kind') == 'map_frame']
+        scalebars = [e for e in elements if isinstance(e, dict) and e.get('kind') == 'scalebar']
+        legends = [e for e in elements if isinstance(e, dict) and e.get('kind') == 'legend']
+        if frames:
+            layout_meta['frames'] = [{'name': e.get('name'), 'map': e.get('map')} for e in frames]
+        if scalebars:
+            layout_meta['scalebars'] = [
+                {'name': e.get('name'), 'map_frame': e.get('map_frame'), 'unit': e.get('unit')}
+                for e in scalebars]
+        fonts = []
+        sizes = []
+        legend_items = []
+        headings = []
+        for element in elements:
+            if not isinstance(element, dict):
+                continue
+            if isinstance(element.get('font_name'), str) and element['font_name'].strip():
+                fonts.append(element['font_name'])
+            for key in ('font_size_pt', 'title_size_pt', 'item_size_pt'):
+                if _is_number(element.get(key)):
+                    sizes.append(float(element[key]))
+            kind = element.get('kind')
+            if kind == 'legend':
+                for item in element.get('items') or []:
+                    if isinstance(item, str) and item.strip():
+                        legend_items.append(item)
+            if kind == 'text':
+                text = element.get('text') or ''
+                if not spec.get('crs_note') and any(
+                        token in text.lower() for token in ('坐标系', 'coordinate', 'projection', 'wkid')):
+                    spec['crs_note'] = text
+                if not spec.get('source_note') and any(
+                        token in text.lower() for token in ('来源', 'source', '数据')):
+                    spec['source_note'] = text
+                match = re.match(r'^\s*[(（]([a-zA-Z])[)）]\s*\S', text)
+                if match:
+                    headings.append(text)
+        if fonts:
+            layout_meta['fonts'] = fonts
+        if sizes:
+            layout_meta['font_sizes_pt'] = sizes
+        if legend_items:
+            layout_meta['legend_items'] = legend_items
+        if headings and not spec.get('titles'):
+            spec['titles'] = headings
+        # Export file checks: fill QA23 / QA24 from the real file when given.
+        output_path = arguments.get('output_path')
+        if output_path:
+            export_check = _import_sibling('export_check')
+            placed = arguments.get('placed_width_mm')
+            info = export_check.inspect_export(output_path, placed)
+            export = dict(spec.get('export') or {})
+            export.update(export_check.export_qa_spec(info, placed))
+            spec['export'] = export
+        report = qa.run_map_qa(spec, layout_meta, profile)
+        report = dict(report)
+        report['layout'] = layout.get('layout')
+        if arguments.get('as_markdown', False):
+            report['markdown'] = qa.format_qa_markdown(report)
+        return report
+
+    @staticmethod
+    def _tool_check_figure_consistency(arguments):
+        qa = _import_sibling('map_qa_checker')
+        return qa.check_series_consistency(arguments['figures'], fields=arguments.get('fields'))
 
     @staticmethod
     def _tool_cloud_cache_stats(arguments):

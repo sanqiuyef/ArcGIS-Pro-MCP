@@ -23,6 +23,11 @@ namespace ArcGISProMCP.Commands
                 "Inspect a layer's renderer, class breaks and label settings.",
                 GetSymbology);
 
+            CommandRouter.Register("inspect_raster_symbology", Group,
+                "Read a raster layer's colorizer: class breaks, unique values, colors, "
+                + "stretch limits and resampling.",
+                InspectRasterSymbology);
+
             CommandRouter.Register("list_color_ramps", Group,
                 "List the colour ramps available in the project.", ListColorRamps);
 
@@ -283,6 +288,96 @@ namespace ArcGISProMCP.Commands
                     ["visible"] = labelClass.Visibility,
                 }).ToList();
 
+            return info;
+        }
+
+        private static double[] ColorArray(CIMColor color)
+        {
+            if (color is CIMRGBColor rgb && rgb.Values != null && rgb.Values.Length >= 3)
+            {
+                return new[]
+                {
+                    Math.Round(rgb.Values[0], 1),
+                    Math.Round(rgb.Values[1], 1),
+                    Math.Round(rgb.Values[2], 1),
+                };
+            }
+            return null;
+        }
+
+        private static object InspectRasterSymbology(Params parameters)
+        {
+            var map = MapHelpers.ResolveMap(parameters);
+            var name = parameters.Require("layer_name");
+            var layer = MapHelpers.FindLayer(map, name);
+            if (layer is not RasterLayer rasterLayer)
+                throw new ArgumentException($"Layer '{name}' is not a raster layer.");
+
+            var info = new Dictionary<string, object>
+            {
+                ["layer"] = rasterLayer.Name,
+                ["kind"] = "raster",
+            };
+            if (rasterLayer.GetDefinition() is CIMRasterLayer rasterDefinition)
+            {
+                info["transparency"] = rasterDefinition.Transparency;
+                info["blending_mode"] = rasterDefinition.BlendingMode.ToString();
+            }
+            var colorizer = rasterLayer.GetColorizer();
+            info["colorizer_type"] = colorizer?.GetType().Name;
+            if (colorizer != null)
+                info["resampling_type"] = colorizer.ResamplingType.ToString();
+
+            switch (colorizer)
+            {
+                case CIMRasterClassifyColorizer classify:
+                    info["heading"] = classify.Heading;
+                    info["field"] = classify.Field;
+                    info["classification_method"] = classify.ClassificationMethod.ToString();
+                    info["minimum_break"] = classify.MinimumBreak;
+                    info["class_breaks"] = classify.ClassBreaks?.Select(item =>
+                        new Dictionary<string, object>
+                        {
+                            ["upper_bound"] = item.UpperBound,
+                            ["label"] = item.Label,
+                            ["color"] = ColorArray(item.Color),
+                        }).ToList();
+                    break;
+                case CIMRasterUniqueValueColorizer unique:
+                    info["field"] = unique.FieldName;
+                    info["unique_values"] = unique.Groups?
+                        .SelectMany(group => group.Classes ?? new CIMRasterUniqueValueClass[0])
+                        .Select(item => new Dictionary<string, object>
+                        {
+                            ["label"] = item.Label,
+                            ["values"] = item.Values?.ToList(),
+                            ["color"] = ColorArray(item.Color),
+                            ["visible"] = item.Visible,
+                        }).ToList();
+                    break;
+                case CIMRasterStretchColorizer stretch:
+                    info["heading"] = stretch.Heading;
+                    info["stretch_type"] = stretch.StretchType.ToString();
+                    info["use_custom_stretch_min_max"] = stretch.UseCustomStretchMinMax;
+                    info["custom_stretch_min"] = stretch.CustomStretchMin;
+                    info["custom_stretch_max"] = stretch.CustomStretchMax;
+                    var rampColors = new List<double[]>();
+                    if (stretch.ColorRamp is CIMMultipartColorRamp multipart)
+                    {
+                        foreach (var segment in multipart.ColorRamps ?? Array.Empty<CIMColorRamp>())
+                        {
+                            if (segment is CIMLinearContinuousColorRamp linear)
+                            {
+                                var from = ColorArray(linear.FromColor);
+                                if (from != null) rampColors.Add(from);
+                                var to = ColorArray(linear.ToColor);
+                                if (to != null) rampColors.Add(to);
+                            }
+                        }
+                    }
+                    info["ramp_colors"] = rampColors;
+                    break;
+            }
             return info;
         }
 
