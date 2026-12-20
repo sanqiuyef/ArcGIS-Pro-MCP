@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "title": "Academic publication figure profiles",
+  "note": "初始设计值，不是任何期刊的硬性规定。投稿前按目标期刊最新稿约（或学校学位论文模板）核对 width_mm / height_mm / final_font_pt / export 后再用；未核对前只作默认起点。",
+  "profiles": {
+    "journal_single": {
+      "label_zh": "期刊单栏插图",
+      "label_en": "Journal single-column figure",
+      "width_mm": 80.0,
+      "height_mm": 60.0,
+      "page_mm": [80.0, 60.0],
+      "final_font_pt": {
+        "panel_heading": 9.0,
+        "panel_label": 9.0,
+        "place_major": 8.0,
+        "place_minor": 7.0,
+        "legend_title": 8.0,
+        "legend_item": 7.0,
+        "graticule": 7.0,
+        "scalebar": 7.0,
+        "source_note": 7.0
+      },
+      "export": {
+        "dpi": 600,
+        "formats": ["pdf", "tif", "png"],
+        "embed_fonts": true
+      },
+      "figure_title": "caption_below",
+      "scalebar": "bar_km_or_m",
+      "graticule": "by_scale",
+      "north_arrow": "when_not_north_up"
+    },
+    "journal_double": {
+      "label_zh": "期刊通栏插图",
+      "label_en": "Journal double-column figure",
+      "width_mm": 150.0,
+      "height_mm": 106.0,
+      "page_mm": [150.0, 106.0],
+      "final_font_pt": {
+        "panel_heading": 9.0,
+        "panel_label": 9.0,
+        "place_major": 8.0,
+        "place_minor": 7.0,
+        "legend_title": 8.0,
+        "legend_item": 7.0,
+        "graticule": 7.0,
+        "scalebar": 7.0,
+        "source_note": 7.0
+      },
+      "export": {
+        "dpi": 600,
+        "formats": ["pdf", "tif", "png"],
+        "embed_fonts": true
+      },
+      "figure_title": "caption_below",
+      "scalebar": "bar_km_or_m",
+      "graticule": "by_scale",
+      "north_arrow": "when_not_north_up"
+    },
+    "journal_multipanel": {
+      "label_zh": "期刊通栏多面板地图",
+      "label_en": "Journal double-column multi-panel map",
+      "width_mm": 150.0,
+      "height_mm": 106.0,
+      "page_mm": [150.0, 106.0],
+      "final_font_pt": {
+        "panel_heading": 9.0,
+        "panel_label": 9.0,
+        "place_major": 8.0,
+        "place_minor": 7.0,
+        "legend_title": 8.0,
+        "legend_item": 7.0,
+        "graticule": 7.0,
+        "scalebar": 7.0,
+        "source_note": 7.0
+      },
+      "export": {
+        "dpi": 600,
+        "formats": ["pdf", "tif", "png"],
+        "embed_fonts": true
+      },
+      "figure_title": "caption_below",
+      "scalebar": "bar_km_or_m_shared",
+      "graticule": "outer_edges_only",
+      "north_arrow": "shared_when_same_direction",
+      "shared_legend": true
+    },
+    "thesis_figure": {
+      "label_zh": "学位论文插图",
+      "label_en": "Thesis figure",
+      "width_mm": 150.0,
+      "height_mm": 106.0,
+      "page_mm": [150.0, 106.0],
+      "width_note": "以学校/学院学位论文模板的版心宽度为准，本值为占位初始值。",
+      "final_font_pt": {
+        "panel_heading": 10.0,
+        "panel_label": 10.0,
+        "place_major": 9.0,
+        "place_minor": 8.0,
+        "legend_title": 9.0,
+        "legend_item": 8.0,
+        "graticule": 8.0,
+        "scalebar": 8.0,
+        "source_note": 8.0
+      },
+      "export": {
+        "dpi": 300,
+        "formats": ["pdf", "tif", "png"],
+        "embed_fonts": true
+      },
+      "figure_title": "caption_below",
+      "scalebar": "bar_km_or_m",
+      "graticule": "by_scale",
+      "north_arrow": "when_not_north_up"
+    }
+  }
+}

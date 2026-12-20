@@ -28,8 +28,11 @@ from ._paths import asset_path
 
 __all__ = [
     'RULES_PATH',
+    'PUBLICATION_PROFILES_PATH',
     'CartographyRulesError',
     'load_rules',
+    'load_publication_profiles',
+    'get_publication_profile',
     'recommend_layout_family',
     'panel_headings',
     'gi_bin_symbology',
@@ -43,9 +46,11 @@ __all__ = [
 ]
 
 RULES_PATH = asset_path('cartography-rules.json')
+PUBLICATION_PROFILES_PATH = asset_path('publication-profiles.json')
 LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 _PREFIX_RE = re.compile(r'^\s*[(（][a-zA-Z][)）]\s*')
 _CACHE = {'key': None, 'data': None}
+_PROFILE_CACHE = {'key': None, 'data': None}
 
 
 class CartographyRulesError(ValueError):
@@ -66,6 +71,40 @@ def load_rules(path=None):
         _CACHE['key'] = key
         _CACHE['data'] = raw
     return copy.deepcopy(_CACHE['data'])
+
+
+def load_publication_profiles(path=None):
+    """Load and return a deep copy of ``assets/publication-profiles.json`` (stat-cached)."""
+    target = Path(path) if path is not None else PUBLICATION_PROFILES_PATH
+    if not target.is_file():
+        raise CartographyRulesError('Publication profiles not found: %s' % target)
+    stat = target.stat()
+    key = (str(target.resolve()), stat.st_mtime_ns, stat.st_size)
+    if _PROFILE_CACHE['key'] != key or _PROFILE_CACHE['data'] is None:
+        raw = json.loads(target.read_text(encoding='utf-8'))
+        if not isinstance(raw, dict) or not isinstance(raw.get('profiles'), dict):
+            raise CartographyRulesError('Malformed publication profiles: %s' % target)
+        _PROFILE_CACHE['key'] = key
+        _PROFILE_CACHE['data'] = raw
+    return copy.deepcopy(_PROFILE_CACHE['data'])
+
+
+def get_publication_profile(name):
+    """Return one publication profile by name, with ``page_mm`` validated."""
+    if not isinstance(name, str) or not name.strip():
+        raise CartographyRulesError('profile name must be a non-empty string')
+    profiles = load_publication_profiles()['profiles']
+    key = name.strip()
+    if key not in profiles:
+        raise CartographyRulesError('Unknown publication profile %r; available: %s'
+                                    % (key, ', '.join(sorted(profiles))))
+    profile = profiles[key]
+    page = profile.get('page_mm')
+    if not (isinstance(page, list) and len(page) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+                    for v in page)):
+        raise CartographyRulesError('Profile %r has an invalid page_mm: %r' % (key, page))
+    return profile
 
 
 def recommend_layout_family(task_kind='thematic', panel_count=1, has_landcover=False,
@@ -279,9 +318,12 @@ def ten_dash_line_symbology(english=False):
 
 def plan_study_area_layout(family='triple', page_mm=(420.0, 297.0), english=False,
                            include_south_sea=True):
-    """Plan deterministic A3/A4 geometry for classic study-area layouts (triple / pair / inset).
+    """Plan deterministic geometry for classic study-area layouts (triple / pair / inset).
 
-    Returns a JSON-serializable blueprint directly consumable by ``POST /layout/assemble_multipanel``.
+    Coordinates are authored on an A3 landscape grid and scaled to ``page_mm``, so the same
+    blueprint serves A3/A4 posters and journal-width figures (down to 70 x 50 mm, e.g. a 75 mm
+    single-column illustration).  Returns a JSON-serializable blueprint directly consumable by
+    ``POST /layout/assemble_multipanel``.
     """
     fam = str(family).strip().lower()
     if fam.startswith('study_'):
@@ -289,8 +331,8 @@ def plan_study_area_layout(family='triple', page_mm=(420.0, 297.0), english=Fals
     if fam not in ('triple', 'pair', 'inset'):
         raise CartographyRulesError("family must be 'triple', 'pair', or 'inset'")
     pw, ph = float(page_mm[0]), float(page_mm[1])
-    if pw < 180.0 or ph < 140.0:
-        raise CartographyRulesError('page_mm must be at least [180, 140] mm')
+    if pw < 70.0 or ph < 50.0:
+        raise CartographyRulesError('page_mm must be at least [70, 50] mm')
     sx, sy = pw / 420.0, ph / 297.0
 
     def r(x, y, w, h):
@@ -491,7 +533,7 @@ def plan_study_area_layout(family='triple', page_mm=(420.0, 297.0), english=Fals
 
 
 def plan_small_multiples(n_panels, region_aspect=1.0, titles=None, columns=None,
-                         page_mm=(420.0, 297.0), legend_size=(70.0, 64.0),
+                         page_mm=(420.0, 297.0), legend_size=None,
                          english=False, shared_legend=True):
     """Plan optimal equal-size multi-panel grid (1x2, 1x3, 2x2, 2x3, 3x3, ...) maximizing panel area.
 
@@ -499,6 +541,10 @@ def plan_small_multiples(n_panels, region_aspect=1.0, titles=None, columns=None,
     spare grid cell (e.g. 3 panels in 2x2), a right column, or a bottom band, picks the layout
     that yields the largest readable map panels, and assigns outer-edge-only graticule affinity so
     interior panel gutters never overlap with duplicated degree labels.
+
+    All fixed margins, gutters and the default legend size are scaled with the page (relative to
+    A3 420 x 297 mm, clamped to 0.3..1.0) so journal-width pages such as 150 x 100 mm do not
+    overflow or raise; pass an explicit ``legend_size`` to override the scaled default.
     """
     if not isinstance(n_panels, int) or isinstance(n_panels, bool) or n_panels < 2 or n_panels > 16:
         raise CartographyRulesError('n_panels must be an integer in 2..16')
@@ -509,13 +555,19 @@ def plan_small_multiples(n_panels, region_aspect=1.0, titles=None, columns=None,
         if not isinstance(columns, int) or isinstance(columns, bool) or columns < 1 or columns > n_panels:
             raise CartographyRulesError('columns must be an integer in 1..n_panels')
     pw, ph = float(page_mm[0]), float(page_mm[1])
-    leg_w, leg_h = float(legend_size[0]), float(legend_size[1])
-    margin = 10.0
-    title_band = 18.0
-    footer_band = 12.0
-    gutter_x = 12.0
-    heading_h = 8.0
-    gap_y = 10.0
+    if pw <= 0 or ph <= 0:
+        raise CartographyRulesError('page_mm must be positive')
+    scale = max(0.15, min(1.0, pw / 420.0, ph / 297.0))
+    if legend_size is None:
+        leg_w, leg_h = 70.0 * scale, 64.0 * scale
+    else:
+        leg_w, leg_h = float(legend_size[0]), float(legend_size[1])
+    margin = 10.0 * scale
+    title_band = 18.0 * scale
+    footer_band = 12.0 * scale
+    gutter_x = 12.0 * scale
+    heading_h = 8.0 * scale
+    gap_y = 10.0 * scale
 
     best = None
     col_candidates = [columns] if columns is not None else list(range(1, n_panels + 1))
@@ -526,11 +578,12 @@ def plan_small_multiples(n_panels, region_aspect=1.0, titles=None, columns=None,
             continue
         modes = ['cell'] if (shared_legend and spare >= 1) else (['right', 'below'] if shared_legend else ['none'])
         for mode in modes:
-            extra_right = (leg_w + 8.0) if mode == 'right' else 0.0
-            extra_below = (leg_h + 6.0) if mode == 'below' else 0.0
-            avail_w = pw - 2 * margin - extra_right - (cols - 1) * gutter_x - 10.0
-            avail_h = ph - title_band - footer_band - extra_below - rows * heading_h - (rows - 1) * gap_y - 6.0
-            if avail_w <= 20.0 or avail_h <= 20.0:
+            extra_right = (leg_w + 8.0 * scale) if mode == 'right' else 0.0
+            extra_below = (leg_h + 6.0 * scale) if mode == 'below' else 0.0
+            avail_w = pw - 2 * margin - extra_right - (cols - 1) * gutter_x - 10.0 * scale
+            avail_h = ph - title_band - footer_band - extra_below - rows * heading_h \
+                - (rows - 1) * gap_y - 6.0 * scale
+            if avail_w <= max(6.0, 20.0 * scale) or avail_h <= max(6.0, 20.0 * scale):
                 continue
             cell_w = avail_w / float(cols)
             cell_h = avail_h / float(rows)
@@ -550,7 +603,7 @@ def plan_small_multiples(n_panels, region_aspect=1.0, titles=None, columns=None,
     _, cols, rows, w, h, mode, extra_right, extra_below = best
     block_w = cols * w + (cols - 1) * gutter_x
     block_h = rows * (h + heading_h) + (rows - 1) * gap_y
-    x0 = margin + 5.0 + max(0.0, (pw - 2 * margin - 10.0 - block_w - extra_right) / 2.0)
+    x0 = margin + 5.0 * scale + max(0.0, (pw - 2 * margin - 10.0 * scale - block_w - extra_right) / 2.0)
     y_top = ph - title_band - max(0.0, (ph - title_band - footer_band - extra_below - block_h) / 2.0)
 
     raw_titles = list(titles) if titles else ['Panel %d' % (i + 1) for i in range(n_panels)]
@@ -589,20 +642,28 @@ def plan_small_multiples(n_panels, region_aspect=1.0, titles=None, columns=None,
             row, col = divmod(n_panels, cols)
             lx = x0 + col * (w + gutter_x)
             ly = y_top - (row + 1) * h - row * (heading_h + gap_y) - heading_h
-            leg_rect = [round(lx, 2), round(ly + 18.0, 2), round(w, 2), round(max(24.0, h - 18.0), 2)]
-            sb_rect = [round(lx, 2), round(ly, 2), round(min(w * 0.72, 68.0), 2), 14.0]
-            na_rect = [round(lx + w - 16.0, 2), round(ly, 2), 14.0, 18.0]
+            leg_rect = [round(lx, 2), round(ly + 18.0 * scale, 2), round(w, 2),
+                        round(max(24.0 * scale, h - 18.0 * scale), 2)]
+            sb_rect = [round(lx, 2), round(ly, 2), round(min(w * 0.72, 68.0 * scale), 2),
+                       14.0 * scale]
+            na_rect = [round(lx + w - 16.0 * scale, 2), round(ly, 2),
+                       14.0 * scale, 18.0 * scale]
         elif mode == 'right':
-            lx = x0 + block_w + 8.0
+            lx = x0 + block_w + 8.0 * scale
             ly = y_top - block_h
-            leg_rect = [round(lx, 2), round(ly + 24.0, 2), round(leg_w, 2), round(min(block_h - 24.0, 130.0), 2)]
-            sb_rect = [round(lx, 2), round(ly, 2), round(leg_w, 2), 15.0]
-            na_rect = [round(lx + leg_w / 2.0 - 7.5, 2), round(y_top - 28.0, 2), 15.0, 22.0]
+            leg_rect = [round(lx, 2), round(ly + 24.0 * scale, 2), round(leg_w, 2),
+                        round(max(0.0, min(block_h - 24.0 * scale, 130.0 * scale)), 2)]
+            sb_rect = [round(lx, 2), round(ly, 2), round(leg_w, 2), 15.0 * scale]
+            na_rect = [round(lx + leg_w / 2.0 - 7.5 * scale, 2), round(y_top - 28.0 * scale, 2),
+                       15.0 * scale, 22.0 * scale]
         else:
-            ly = footer_band + 2.0
-            leg_rect = [round(x0, 2), round(ly, 2), round(min(block_w * 0.65, 220.0), 2), round(leg_h, 2)]
-            sb_rect = [round(x0 + block_w - 76.0, 2), round(ly + 4.0, 2), 74.0, 15.0]
-            na_rect = [round(x0 + block_w - 20.0, 2), round(ly + 24.0, 2), 15.0, 22.0]
+            ly = footer_band + 2.0 * scale
+            leg_rect = [round(x0, 2), round(ly, 2), round(min(block_w * 0.65, 220.0 * scale), 2),
+                        round(leg_h, 2)]
+            sb_rect = [round(x0 + block_w - 76.0 * scale, 2), round(ly + 4.0 * scale, 2),
+                       74.0 * scale, 15.0 * scale]
+            na_rect = [round(x0 + block_w - 20.0 * scale, 2), round(ly + 24.0 * scale, 2),
+                       15.0 * scale, 22.0 * scale]
         legends.append({
             'name': 'shared_legend',
             'map_frame_name': 'panel_1',

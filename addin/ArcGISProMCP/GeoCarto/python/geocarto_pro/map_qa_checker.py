@@ -178,14 +178,14 @@ def _is_auxiliary(name):
 
 
 def _check(rule, status, message, suggestion):
-    if status not in ('pass', 'warn', 'fail'):
+    if status not in ('pass', 'warn', 'fail', 'unknown', 'not_applicable'):
         status = 'fail'
     return {
         'id': rule['id'],
         'name': rule['name'],
         'severity': rule['severity'],
         'status': status,
-        'passed': status != 'fail',
+        'passed': status in ('pass', 'warn', 'not_applicable'),
         'message': message,
         'suggestion': suggestion,
     }
@@ -226,7 +226,7 @@ def _qa02(spec):
 def _qa03(spec):
     rule = QA_RULES[2]
     if not bool(spec.get('english')):
-        return _check(rule, 'pass', '非英文模式，本规则不适用。', '无需处理。')
+        return _check(rule, 'not_applicable', '非英文模式，本规则不适用。', '无需处理。')
     bad = []
     for field, text in _iter_display_texts(spec):
         match = _CJK_RE.search(text)
@@ -242,7 +242,7 @@ def _qa04(spec):
     rule = QA_RULES[3]
     all_fonts = _font_values(spec)
     if not all_fonts:
-        return _check(rule, 'warn', '未提供字体信息，无法核验中英文字体规范。',
+        return _check(rule, 'unknown', '未提供字体信息，无法核验中英文字体规范。',
                       '补充 font/font_name，例如中文 SimSun、英文 Times New Roman。')
     explicit_latin = _font_values({'font': spec.get('latin_font') or spec.get('font_en')})
     explicit_chinese = _font_values({'font': spec.get('chinese_font') or spec.get('font_zh')})
@@ -276,7 +276,7 @@ def _qa05(spec):
     rule = QA_RULES[4]
     breaks = spec.get('breaks')
     if breaks is None:
-        return _check(rule, 'pass', '未提供分级断点，本规则不适用。', '如需分级请提供 breaks。')
+        return _check(rule, 'not_applicable', '未提供分级断点，本规则不适用。', '如需分级请提供 breaks。')
     if not isinstance(breaks, (list, tuple)) or len(breaks) < 2:
         return _check(rule, 'fail', 'breaks 必须为至少包含 2 个数值的序列。',
                       '提供递增的 breaks，例如 [0, 10, 100, 1000]。')
@@ -305,11 +305,11 @@ def _qa06(spec):
     rule = QA_RULES[5]
     breaks = spec.get('breaks')
     if not isinstance(breaks, (list, tuple)) or len(breaks) < 2:
-        return _check(rule, 'pass', '无有效断点，跨零规则不适用。', '无需处理。')
+        return _check(rule, 'not_applicable', '无有效断点，跨零规则不适用。', '无需处理。')
     if not all(_is_number(value) for value in breaks):
-        return _check(rule, 'pass', '断点无效，跨零规则不适用。', '先修正 QA05 的断点。')
+        return _check(rule, 'not_applicable', '断点无效，跨零规则不适用。', '先修正 QA05 的断点。')
     if not (breaks[0] < 0 < breaks[-1]):
-        return _check(rule, 'pass', '断点不跨零，本规则不适用。', '无需处理。')
+        return _check(rule, 'not_applicable', '断点不跨零，本规则不适用。', '无需处理。')
     if any(abs(value) <= 1e-12 for value in breaks):
         return _check(rule, 'pass', '跨零断点包含 0，正负值不会混入同一色级。', '保持 0 为分界点。')
     return _check(rule, 'fail', '断点跨零但缺少 0：%s。' % breaks,
@@ -351,7 +351,7 @@ def _qa07(spec):
 def _qa08(spec):
     rule = QA_RULES[7]
     if not bool(spec.get('journal')):
-        return _check(rule, 'pass', '非期刊模式，本规则不适用。', '无需处理。')
+        return _check(rule, 'not_applicable', '非期刊模式，本规则不适用。', '无需处理。')
     source = _first(spec, ('source_note', 'data_source', 'source'))
     crs = _first(spec, ('crs_note', 'crs'))
     missing = []
@@ -368,7 +368,8 @@ def _qa08(spec):
 def _qa09(layout_meta):
     rule = QA_RULES[8]
     if 'fill_ratio' not in layout_meta or layout_meta.get('fill_ratio') is None:
-        return _check(rule, 'pass', '未提供 fill_ratio，本规则不适用。', '如有版面数据请提供填充率。')
+        return _check(rule, 'unknown', '未提供 fill_ratio，无法核验研究区填充率。',
+                      '传入 layout_meta.fill_ratio 后重试。')
     ratio = layout_meta.get('fill_ratio')
     if not _is_number(ratio) or ratio < 0 or ratio > 1:
         return _check(rule, 'fail', 'fill_ratio 无效：%r。' % (ratio,),
@@ -385,7 +386,8 @@ def _qa10(layout_meta):
     page = layout_meta.get('page_mm')
     elements = layout_meta.get('elements')
     if page is None or elements is None:
-        return _check(rule, 'pass', '未提供 page_mm 或 elements，本规则不适用。', '如需核验请提供版面框。')
+        return _check(rule, 'unknown', '未提供 page_mm 或 elements，无法核验元素边界。',
+                      '传入 layout_meta.page_mm 与 elements 后重试。')
     page_size = _parse_page(page)
     if page_size is None:
         return _check(rule, 'fail', 'page_mm 格式无效：%r。' % (page,),
@@ -413,8 +415,11 @@ def _qa10(layout_meta):
 def _qa11(layout_meta):
     rule = QA_RULES[10]
     elements = layout_meta.get('elements')
-    if not isinstance(elements, dict) or len(elements) < 2:
-        return _check(rule, 'pass', '辅助元素不足两个，本规则不适用。', '无需处理。')
+    if not isinstance(elements, dict):
+        return _check(rule, 'unknown', '未提供 elements，无法核验辅助元素重叠。',
+                      '传入 layout_meta.elements 后重试。')
+    if len(elements) < 2:
+        return _check(rule, 'not_applicable', '辅助元素不足两个，本规则不适用。', '无需处理。')
     rects = {}
     invalid = []
     for name, value in elements.items():
@@ -450,7 +455,8 @@ def _qa11(layout_meta):
 def _qa12(layout_meta):
     rule = QA_RULES[11]
     if 'overlap_ratio' not in layout_meta or layout_meta.get('overlap_ratio') is None:
-        return _check(rule, 'pass', '未提供 overlap_ratio，本规则不适用。', '如有版面数据请提供遮挡率。')
+        return _check(rule, 'unknown', '未提供 overlap_ratio，无法核验研究区遮挡率。',
+                      '传入 layout_meta.overlap_ratio 后重试。')
     ratio = layout_meta.get('overlap_ratio')
     if not _is_number(ratio) or ratio < 0 or ratio > 1:
         return _check(rule, 'fail', 'overlap_ratio 无效：%r。' % (ratio,),
@@ -486,10 +492,15 @@ def run_map_qa(spec, layout_meta=None):
     Returns
     -------
     dict
-        ``passed`` (no failures), ``score`` (0..100), ``pass_count``, ``fail_count``,
-        ``warn_count`` and ``checks`` (one object per rule with id/name/severity/passed/message/
-        suggestion, plus ``status`` = pass/warn/fail).  A warning has ``passed=True`` but is
-        counted separately and lowers the score.
+        ``passed`` (no failed rule and nothing left unchecked), ``complete`` (no ``unknown``
+        check), counts (``pass_count``, ``warn_count``, ``fail_count``, ``unknown_count``,
+        ``not_applicable_count``), the id lists ``failed`` and ``missing`` (rules that could not
+        be checked for lack of data), and ``checks`` (one object per rule with
+        id/name/severity/passed/message/suggestion, plus ``status`` = pass/warn/fail/unknown/
+        not_applicable).
+
+        Missing data is ``unknown`` (never a pass); a rule that does not apply to the figure is
+        ``not_applicable``.  There is no score: read ``failed`` and ``missing`` directly.
     """
     if not isinstance(spec, dict):
         raise TypeError('spec must be a dict')
@@ -515,14 +526,20 @@ def run_map_qa(spec, layout_meta=None):
     pass_count = sum(1 for check in checks if check['status'] == 'pass')
     warn_count = sum(1 for check in checks if check['status'] == 'warn')
     fail_count = sum(1 for check in checks if check['status'] == 'fail')
-    total = len(checks)
-    score = round(100.0 * (pass_count + 0.5 * warn_count) / total, 1) if total else 0.0
+    unknown_count = sum(1 for check in checks if check['status'] == 'unknown')
+    not_applicable_count = sum(1 for check in checks if check['status'] == 'not_applicable')
+    failed = [check['id'] for check in checks if check['status'] == 'fail']
+    missing = [check['id'] for check in checks if check['status'] == 'unknown']
     return {
-        'passed': fail_count == 0,
-        'score': score,
+        'passed': fail_count == 0 and unknown_count == 0,
+        'complete': unknown_count == 0,
         'pass_count': pass_count,
         'fail_count': fail_count,
         'warn_count': warn_count,
+        'unknown_count': unknown_count,
+        'not_applicable_count': not_applicable_count,
+        'failed': failed,
+        'missing': missing,
         'checks': checks,
     }
 
@@ -536,18 +553,28 @@ def format_qa_markdown(report):
     """Render a :func:`run_map_qa` report as a Markdown verification table."""
     if not isinstance(report, dict) or 'checks' not in report:
         raise TypeError('report must be a dict returned by run_map_qa')
-    status_text = {'pass': '通过', 'warn': '警告', 'fail': '未通过'}
+    status_text = {'pass': '通过', 'warn': '警告', 'fail': '未通过',
+                   'unknown': '未检查', 'not_applicable': '不适用'}
     severity_text = {'error': '错误', 'warning': '警告'}
     lines = [
         '# 学术制图规范 QA 报告',
         '',
-        '- 总体结果：%s' % ('通过' if report.get('passed') else '未通过'),
-        '- 得分：%.1f / 100' % float(report.get('score', 0.0)),
-        '- 统计：通过 %d，警告 %d，未通过 %d' % (
+        '- 总体结果：%s' % ('通过' if report.get('passed') else
+                           ('未完成检查' if report.get('complete') is False
+                            and report.get('fail_count', 0) == 0 else '未通过')),
+        '- 统计：通过 %d，警告 %d，未通过 %d，未检查 %d，不适用 %d' % (
             int(report.get('pass_count', 0)),
             int(report.get('warn_count', 0)),
             int(report.get('fail_count', 0)),
+            int(report.get('unknown_count', 0)),
+            int(report.get('not_applicable_count', 0)),
         ),
+    ]
+    if report.get('failed'):
+        lines.append('- 未通过：%s' % ', '.join(str(item) for item in report['failed']))
+    if report.get('missing'):
+        lines.append('- 缺数据（未检查）：%s' % ', '.join(str(item) for item in report['missing']))
+    lines += [
         '',
         '| 规则ID | 规则名称 | 严重级别 | 状态 | 说明 | 建议 |',
         '| --- | --- | --- | --- | --- | --- |',

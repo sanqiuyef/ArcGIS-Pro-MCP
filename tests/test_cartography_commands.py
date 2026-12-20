@@ -71,7 +71,8 @@ def test_geocarto_python_engine_is_present():
     package = ROOT / "addin" / "ArcGISProMCP" / "GeoCarto" / "python" / "geocarto_pro"
     assert (package / "mcp_server.py").is_file()
     for asset in ("academic-templates.json", "cartography-rules.json",
-                  "china-water-context.json", "journal-presets.json"):
+                  "china-water-context.json", "journal-presets.json",
+                  "publication-profiles.json"):
         assert (package / "assets" / asset).is_file(), asset
     csproj = (ROOT / "addin" / "ArcGISProMCP" / "ArcGISProMCP.csproj").read_text(
         encoding="utf-8")

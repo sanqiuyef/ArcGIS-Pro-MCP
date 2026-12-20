@@ -564,7 +564,8 @@ class GeoCartoMCPServer:
         self.register_tool(
             'run_map_qa',
             'Run all twelve T04 academic cartography QA rules. Set as_markdown=true to append '
-            'the Markdown verification table.',
+            'the Markdown verification table. Missing layout_meta values return status '
+            '"unknown" (never a pass); read passed/failed/missing directly.',
             _tool_schema({
                 'spec': {'type': 'object', 'description': 'Figure specification.'},
                 'layout_meta': {'type': 'object', 'description': 'Optional layout metrics.'},
@@ -716,7 +717,9 @@ class GeoCartoMCPServer:
             'plan_multipanel_layout',
             'Plan publication-grade multi-panel academic layouts (study_triple, study_pair with '
             'connector lines, study_inset, or equal-panel small_multiples grids) with outer-edge '
-            'graticule affinity and South China Sea inset coordinates.',
+            'graticule affinity and South China Sea inset coordinates. Pass profile= (journal_single, '
+            'journal_double, journal_multipanel, thesis_figure) to use publication-profiles.json '
+            'page_mm instead of the A3 default.',
             _tool_schema({
                 'family': {'type': 'string',
                            'enum': ['triple', 'pair', 'inset', 'study_triple', 'study_pair',
@@ -726,6 +729,9 @@ class GeoCartoMCPServer:
                 'titles': {'type': 'array', 'items': {'type': 'string'}},
                 'columns': {'type': 'integer', 'minimum': 1},
                 'page_mm': {'type': 'array', 'minItems': 2, 'maxItems': 2, 'items': {'type': 'number'}},
+                'profile': {'type': 'string',
+                            'description': 'Publication profile name from publication-profiles.json; '
+                                           'its page_mm is used when page_mm is omitted.'},
                 'english': {'type': 'boolean', 'default': False},
                 'include_south_sea': {'type': 'boolean', 'default': True},
                 'shared_legend': {'type': 'boolean', 'default': True},
@@ -919,10 +925,11 @@ class GeoCartoMCPServer:
             qa = _import_sibling('map_qa_checker')
             qa_report = qa.run_map_qa(
                 arguments['qa_spec'], arguments.get('qa_layout_meta'))
-            if not qa_report.get('passed'):
+            if qa_report.get('fail_count', 0) > 0:
                 raise MCPToolError(
-                    'QA preflight failed (%d fail, %d warn); export blocked'
-                    % (qa_report.get('fail_count', 0), qa_report.get('warn_count', 0)))
+                    'QA preflight failed (%d fail, %d warn, %d unknown); export blocked'
+                    % (qa_report.get('fail_count', 0), qa_report.get('warn_count', 0),
+                       qa_report.get('unknown_count', 0)))
         result = self.bridge.export_layout(
             arguments['layout_name'], arguments['output_path'],
             dpi=_coerce_int(arguments.get('dpi', 300), 'dpi'))
@@ -1014,7 +1021,13 @@ class GeoCartoMCPServer:
     def _tool_plan_multipanel_layout(arguments):
         cr = _import_sibling('cartography_rules')
         family = arguments['family'].strip().lower()
-        page_mm = tuple(arguments.get('page_mm') or (420.0, 297.0))
+        page_arg = arguments.get('page_mm')
+        if page_arg:
+            page_mm = tuple(page_arg)
+        elif arguments.get('profile'):
+            page_mm = tuple(cr.get_publication_profile(arguments['profile'])['page_mm'])
+        else:
+            page_mm = (420.0, 297.0)
         english = bool(arguments.get('english', False))
         if family == 'small_multiples':
             n_panels = _coerce_int(arguments.get('n_panels', 4), 'n_panels')

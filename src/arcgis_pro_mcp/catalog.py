@@ -1049,7 +1049,8 @@ CATALOG: List[Tool] = [
 
     T("run_map_qa", "Cartography",
       "Run all twelve academic cartography QA rules on a figure specification; "
-      "set as_markdown=true to also append the Markdown verification table.",
+      "missing layout_meta values are reported as unknown (never a pass). "
+      "Set as_markdown=true to also append the Markdown verification table.",
       P("spec", "dict", REQUIRED, "Figure specification."),
       P("layout_meta", "dict", None, "Optional layout metrics."),
       P("as_markdown", "bool", False, "Include a Markdown QA table.")),
@@ -1138,6 +1139,7 @@ CATALOG: List[Tool] = [
       P("titles", "list[str]", None, "Panel titles."),
       P("columns", "int", None, "Grid columns."),
       P("page_mm", "list[float]", None, "Page [width, height] mm."),
+      P("profile", "str", None, "Publication profile from publication-profiles.json; its page_mm is used when page_mm is omitted."),
       P("english", "bool", False, "English labels."),
       P("include_south_sea", "bool", True, "Reserve the South China Sea inset."),
       P("shared_legend", "bool", True, "One shared legend.")),

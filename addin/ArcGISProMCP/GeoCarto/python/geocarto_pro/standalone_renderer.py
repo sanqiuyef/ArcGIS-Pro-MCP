@@ -71,9 +71,9 @@ PLAN_KEYS = ('title', 'english', 'font', 'page_mm', 'frame_rect', 'export_dpi', 
              'classification', 'layout', 'qa_report', 'qa_markdown', 'live_steps',
              'template', 'template_pagx', 'template_style', 'auto_basemap', 'blend_mode',
              'style_blend_mode', 'water_context')
-LIVE_RESULT_KEYS = ('mode', 'ok', 'output_path', 'qa_passed', 'qa_score', 'plan', 'bridge_results',
+LIVE_RESULT_KEYS = ('mode', 'ok', 'output_path', 'qa_passed', 'plan', 'bridge_results',
                     'elapsed_ms')
-HEADLESS_RESULT_KEYS = ('mode', 'ok', 'output_aprx', 'output_path', 'qa_passed', 'qa_score', 'plan',
+HEADLESS_RESULT_KEYS = ('mode', 'ok', 'output_aprx', 'output_path', 'qa_passed', 'plan',
                        'applied_steps', 'elapsed_ms')
 DEFAULT_CLASSES = 7
 DEFAULT_PALETTE = 'viridis'
@@ -136,9 +136,14 @@ class QABlockedError(RenderError):
         if not isinstance(qa_report, dict) or not isinstance(qa_report.get('checks'), (list, tuple)):
             raise RenderConfigError('qa_report must be a report returned by map_qa_checker.run_map_qa')
         self.qa_report = qa_report
-        self.failed_rules = [str(check.get('id')) for check in qa_report['checks'] if not check.get('passed')]
+        self.failed_rules = [str(check.get('id')) for check in qa_report['checks']
+                             if check.get('status') == 'fail']
+        self.unknown_rules = [str(check.get('id')) for check in qa_report['checks']
+                              if check.get('status') == 'unknown']
         if message is None:
-            message = 'QA blocked the render (failed: %s)' % (', '.join(self.failed_rules) or 'unknown')
+            message = 'QA blocked the render (failed: %s)' % (', '.join(self.failed_rules) or 'none')
+            if self.unknown_rules:
+                message += '; unchecked: %s' % ', '.join(self.unknown_rules)
         super().__init__(message)
 
 
@@ -892,7 +897,7 @@ class StandaloneAcademicRenderer:
         Returns
         -------
         dict
-            ``mode='live'``, ``ok=True``, ``output_path``, ``qa_passed``, ``qa_score``, ``plan``,
+            ``mode='live'``, ``ok=True``, ``output_path``, ``qa_passed``, ``plan``,
             ``bridge_results`` (step name -> bridge data), ``steps_completed``, ``map_name``,
             ``layout_name`` and ``elapsed_ms``.
 
@@ -1009,7 +1014,6 @@ class StandaloneAcademicRenderer:
             'ok': True,
             'output_path': output_path,
             'qa_passed': bool(plan['qa_report']['passed']),
-            'qa_score': float(plan['qa_report']['score']),
             'plan': plan,
             'bridge_results': results,
             'steps_completed': completed,
@@ -1046,7 +1050,7 @@ class StandaloneAcademicRenderer:
         -------
         dict
             ``mode='headless'``, ``ok=True``, ``output_aprx``, ``output_path``, ``qa_passed``,
-            ``qa_score``, ``plan``, ``applied_steps`` (names of the steps that were applied),
+            ``qa_passed``, ``plan``, ``applied_steps`` (names of the steps that were applied),
             ``step_details`` (name -> short description, including skipped steps) and ``elapsed_ms``.
 
         Raises
@@ -1121,7 +1125,6 @@ class StandaloneAcademicRenderer:
             'output_aprx': str(target),
             'output_path': plan['output_path'],
             'qa_passed': bool(plan['qa_report']['passed']),
-            'qa_score': float(plan['qa_report']['score']),
             'plan': plan,
             'applied_steps': applied,
             'step_details': details,
@@ -1323,15 +1326,39 @@ class StandaloneAcademicRenderer:
         page_default = template['page_mm'] if template is not None else DEFAULT_PAGE_MM
         frame_value = request.get('frame_rect')
         page_value = request.get('page_mm')
-        frame_rect = _parse_rect(frame_default if frame_value is None else frame_value, 'frame_rect')
         page_mm = _parse_pair(page_default if page_value is None else page_value, 'page_mm')
+        if frame_value is None and page_value is not None:
+            # A smaller page (e.g. a 150 mm journal figure) inherits a proportionally scaled frame.
+            sx = page_mm[0] / float(page_default[0])
+            sy = page_mm[1] / float(page_default[1])
+            frame_rect = tuple(round(v * s, 2) for v, s in zip(frame_default, (sx, sy, sx, sy)))
+        else:
+            frame_rect = _parse_rect(frame_default if frame_value is None else frame_value, 'frame_rect')
         if frame_rect[0] + frame_rect[2] > page_mm[0] + 1e-6 or frame_rect[1] + frame_rect[3] > page_mm[1] + 1e-6:
             raise RenderConfigError('frame_rect %s does not fit into page_mm %s' % (list(frame_rect), list(page_mm)))
+        # Auxiliary element defaults follow the A3 template; scale them with the page so a
+        # 150 mm journal figure does not fail with "no collision-free arrangement fits".
+        page_scale = max(0.2, min(1.0, page_mm[0] / 420.0, page_mm[1] / 297.0))
+        size_defaults = {
+            'locator_size': (68.0, 58.0),
+            'legend_size': (68.0, 72.0),
+            'scalebar_size': (72.0, 16.0),
+            'north_arrow_size': (12.0, 22.0),
+        }
         options = {}
-        for key in ('locator_size', 'legend_size', 'scalebar_size', 'north_arrow_size'):
-            options[key] = _parse_pair(request[key], key) if request.get(key) is not None else None
+        for key, default_size in size_defaults.items():
+            if request.get(key) is not None:
+                options[key] = _parse_pair(request[key], key)
+            elif page_scale < 0.999:
+                options[key] = (round(default_size[0] * page_scale, 2),
+                                round(default_size[1] * page_scale, 2))
+            else:
+                options[key] = None
         for key in ('margin', 'pad'):
             value = request.get(key)
+            if value is None and key == 'margin' and page_scale < 0.999:
+                options[key] = round(6.0 * page_scale, 2)
+                continue
             if value is not None and (not _is_number(value) or value <= 0):
                 raise RenderConfigError('%s must be a positive number' % key)
             options[key] = value

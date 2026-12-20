@@ -526,9 +526,29 @@ namespace GeoCartoBridge
                     Directory.CreateDirectory(folder);
                 }
                 var extension = Path.GetExtension(fullPath).ToLowerInvariant();
-                ExportFormat format = extension == ".pdf"
-                    ? new PDFFormat()
-                    : new PNGFormat();
+                ExportFormat format;
+                switch (extension)
+                {
+                    case ".pdf":
+                        format = new PDFFormat();
+                        break;
+                    case ".png":
+                        format = new PNGFormat();
+                        break;
+                    case ".jpg":
+                    case ".jpeg":
+                        format = new JPEGFormat();
+                        break;
+                    case ".tif":
+                    case ".tiff":
+                        format = new TIFFFormat();
+                        break;
+                    default:
+                        throw new BridgeException(
+                            400, BridgeContract.Codes.InvalidRequest,
+                            "Unsupported export format '" + extension
+                            + "'. Use .pdf, .png, .jpg or .tif.");
+                }
                 format.OutputFileName = fullPath;
                 format.Resolution = (int)Math.Round(dpi);
                 try

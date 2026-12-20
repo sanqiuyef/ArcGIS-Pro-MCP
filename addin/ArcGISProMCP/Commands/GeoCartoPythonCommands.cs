@@ -30,7 +30,7 @@ namespace ArcGISProMCP.Commands
     {
         private const string Group = "cartography";
         private const string ResourcePrefix = "geocarto/";
-        private const string EngineVersion = "0.8.1+arcgispro-mcp.1";
+        private const string EngineVersion = "0.8.1+arcgispro-mcp.2";
         private const int TimeoutSeconds = 600;
 
         private static readonly object ExtractGate = new object();
@@ -277,8 +277,9 @@ namespace ArcGISProMCP.Commands
             {
                 var fails = qa.TryGetProperty("fail_count", out var fc) ? fc.GetInt32() : 0;
                 var warns = qa.TryGetProperty("warn_count", out var wc) ? wc.GetInt32() : 0;
+                var missing = qa.TryGetProperty("unknown_count", out var uc) ? uc.GetInt32() : 0;
                 throw new InvalidOperationException(
-                    $"QA preflight failed ({fails} fail, {warns} warn); export blocked");
+                    $"QA preflight failed ({fails} fail, {warns} warn, {missing} unknown); export blocked");
             }
 
             var ops = new ProOperations();
@@ -354,8 +355,6 @@ namespace ArcGISProMCP.Commands
                 ["ok"] = true,
                 ["output_path"] = outputPath,
                 ["qa_passed"] = qaPassed,
-                ["qa_score"] = qa.TryGetProperty("score", out var scoreEl)
-                               && scoreEl.TryGetDouble(out var score) ? score : 0.0,
                 ["plan"] = plan,
                 ["bridge_results"] = results,
                 ["steps_completed"] = completed,
