@@ -14,6 +14,7 @@ using ArcGIS.Core.CIM;
 using ArcGIS.Core.Geometry;
 using ArcGIS.Desktop.Core;
 using ArcGIS.Desktop.Core.Geoprocessing;
+using ArcGIS.Desktop.Framework.Contracts;
 using ArcGIS.Desktop.Framework.Threading.Tasks;
 using ArcGIS.Desktop.Layouts;
 using ArcGIS.Desktop.Mapping;
@@ -88,6 +89,165 @@ namespace GeoCartoBridge
                     ["active_view"] = ActiveViewCaption(),
                 };
                 return data;
+            });
+        }
+
+        // ------------------------------------------------------------------ active context ----
+        /// <summary>
+        /// Describes the currently active Pro view so callers can resolve "this / selected"
+        /// without a second round-trip.  The ArcGIS Pro view API is UI-thread owned.
+        /// </summary>
+        public Task<object> GetActiveContextAsync(JsonElement body)
+        {
+            return OnUiThreadFuncAsync<object>(() =>
+            {
+                var activePane = ProApp.Panes?.ActivePane;
+                var layoutView = LayoutView.Active;
+                var mapView = MapView.Active;
+                var layout = layoutView?.Layout;
+                var map = mapView?.Map;
+                var frame = layoutView?.ActivatedMapFrame;
+                var selected = new List<Dictionary<string, object?>>();
+                if (layoutView != null)
+                {
+                    try
+                    {
+                        var elements = layoutView.GetSelectedElements();
+                        if (elements != null)
+                        {
+                            foreach (var element in elements)
+                            {
+                                selected.Add(new Dictionary<string, object?>
+                                {
+                                    ["name"] = element.Name,
+                                    ["type"] = element.GetType().Name,
+                                    ["visible"] = element.IsVisible,
+                                });
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        BridgeLog.Error("selected layout elements could not be read", ex);
+                    }
+                }
+                return (object)new Dictionary<string, object?>
+                {
+                    ["view_type"] = layout != null ? "layout" : (map != null ? "map" : "none"),
+                    ["active_pane"] = activePane?.Caption,
+                    ["layout_name"] = layout?.Name,
+                    ["map_name"] = layout == null ? map?.Name : null,
+                    ["is_ready"] = layoutView?.IsReady,
+                    ["active_map_frame"] = frame?.Name,
+                    ["active_map_frame_map"] = frame?.Map?.Name,
+                    ["selected_count"] = selected.Count,
+                    ["selected_elements"] = selected,
+                };
+            });
+        }
+
+        /// <summary>
+        /// Activates an existing layout or map view.  Reuses an already-open pane instead of
+        /// opening duplicate tabs; only creates a pane when no pane for that item is open.
+        /// </summary>
+        public Task<object> ActivateViewAsync(JsonElement body)
+        {
+            var layoutName = BridgeBody.OptionalText(body, "layout_name");
+            var mapName = BridgeBody.OptionalText(body, "map_name");
+            var hasLayout = !string.IsNullOrWhiteSpace(layoutName);
+            var hasMap = !string.IsNullOrWhiteSpace(mapName);
+            if (hasLayout == hasMap)
+            {
+                throw new BridgeException(400, BridgeContract.Codes.InvalidRequest,
+                                          "activate_view needs exactly one of layout_name or map_name");
+            }
+            return QueuedTask.Run<object>(async () =>
+            {
+                var project = RequireProject();
+                if (hasLayout)
+                {
+                    var name = layoutName!.Trim();
+                    var item = project.GetItems<LayoutProjectItem>().FirstOrDefault(i =>
+                        string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+                    var layout = item?.GetLayout();
+                    if (layout == null)
+                    {
+                        throw new BridgeException(404, BridgeContract.Codes.LayoutNotFound,
+                                                  "Layout '" + name + "' does not exist");
+                    }
+                    return await OnUiThreadAsync(async () =>
+                    {
+                        Pane? existingPane = null;
+                        foreach (var candidate in ProApp.Panes)
+                        {
+                            if (candidate is Pane pane && pane is ILayoutPane lp
+                                && string.Equals(lp.LayoutView?.Layout?.Name, layout.Name,
+                                                 StringComparison.OrdinalIgnoreCase))
+                            {
+                                existingPane = pane;
+                                break;
+                            }
+                        }
+                        var alreadyActive = string.Equals(LayoutView.Active?.Layout?.Name, layout.Name,
+                                                          StringComparison.OrdinalIgnoreCase);
+                        if (!alreadyActive)
+                        {
+                            if (existingPane != null) existingPane.Activate();
+                            else await ProApp.Panes.CreateLayoutPaneAsync(layout);
+                        }
+                        return (object)new Dictionary<string, object?>
+                        {
+                            ["activated"] = true,
+                            ["view_type"] = "layout",
+                            ["layout_name"] = layout.Name,
+                            ["already_active"] = alreadyActive,
+                            ["reused_existing_pane"] = existingPane != null,
+                            ["active_view"] = LayoutView.Active?.Layout?.Name,
+                        };
+                    });
+                }
+                else
+                {
+                    var name = mapName!.Trim();
+                    var item = project.GetItems<MapProjectItem>().FirstOrDefault(i =>
+                        string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+                    var map = item?.GetMap();
+                    if (map == null)
+                    {
+                        throw new BridgeException(404, BridgeContract.Codes.MapNotFound,
+                                                  "Map '" + name + "' does not exist");
+                    }
+                    return await OnUiThreadAsync(async () =>
+                    {
+                        Pane? existingPane = null;
+                        foreach (var candidate in ProApp.Panes)
+                        {
+                            if (candidate is Pane pane && pane is IMapPane mp
+                                && string.Equals(mp.MapView?.Map?.Name, map.Name,
+                                                 StringComparison.OrdinalIgnoreCase))
+                            {
+                                existingPane = pane;
+                                break;
+                            }
+                        }
+                        var alreadyActive = string.Equals(MapView.Active?.Map?.Name, map.Name,
+                                                          StringComparison.OrdinalIgnoreCase);
+                        if (!alreadyActive)
+                        {
+                            if (existingPane != null) existingPane.Activate();
+                            else await ProApp.Panes.CreateMapPaneAsync(map);
+                        }
+                        return (object)new Dictionary<string, object?>
+                        {
+                            ["activated"] = true,
+                            ["view_type"] = "map",
+                            ["map_name"] = map.Name,
+                            ["already_active"] = alreadyActive,
+                            ["reused_existing_pane"] = existingPane != null,
+                            ["active_view"] = MapView.Active?.Map?.Name,
+                        };
+                    });
+                }
             });
         }
 

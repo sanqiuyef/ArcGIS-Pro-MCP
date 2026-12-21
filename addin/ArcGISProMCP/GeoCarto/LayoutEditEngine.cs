@@ -288,23 +288,32 @@ namespace GeoCartoBridge
             }
 
             // 1) frame / position first, exactly like the legacy tweak path
+            // SetX/SetY/SetAnchorPoint move the element's anchor point, not its bounding-box
+            // minima.  For center- or left-mid-anchored text and point symbols the two differ:
+            // passing bounds.XMin/YMin used to drop half the width/height on every move.
             var bounds = current.GetBounds(true);
-            var targetX = bounds.XMin;
-            var targetY = bounds.YMin;
-            var targetWidth = bounds.Width;
-            var targetHeight = bounds.Height;
-            if (edit.Dx.HasValue) targetX += edit.Dx.Value;
-            if (edit.Dy.HasValue) targetY += edit.Dy.Value;
-            if (edit.X.HasValue) targetX = edit.X.Value;
-            if (edit.Y.HasValue) targetY = edit.Y.Value;
-            if (edit.Width.HasValue) targetWidth = edit.Width.Value;
-            if (edit.Height.HasValue) targetHeight = edit.Height.Value;
-            if (Math.Abs(targetWidth - bounds.Width) > 1e-6) current.SetWidth(targetWidth);
-            if (Math.Abs(targetHeight - bounds.Height) > 1e-6) current.SetHeight(targetHeight);
-            var deltaX = targetX - bounds.XMin;
-            var deltaY = targetY - bounds.YMin;
-            if (Math.Abs(deltaX) > 1e-6) current.SetX(targetX);
-            if (Math.Abs(deltaY) > 1e-6) current.SetY(targetY);
+            if (edit.Width.HasValue)
+            {
+                var targetWidth = edit.Width.Value;
+                if (Math.Abs(targetWidth - bounds.Width) > 1e-6) current.SetWidth(targetWidth);
+            }
+            if (edit.Height.HasValue)
+            {
+                var targetHeight = edit.Height.Value;
+                if (Math.Abs(targetHeight - bounds.Height) > 1e-6) current.SetHeight(targetHeight);
+            }
+            bounds = current.GetBounds(true);
+            var deltaX = 0.0;
+            var deltaY = 0.0;
+            if (edit.X.HasValue) deltaX = edit.X.Value - bounds.XMin;
+            else if (edit.Dx.HasValue) deltaX = edit.Dx.Value;
+            if (edit.Y.HasValue) deltaY = edit.Y.Value - bounds.YMin;
+            else if (edit.Dy.HasValue) deltaY = edit.Dy.Value;
+            if (Math.Abs(deltaX) > 1e-6 || Math.Abs(deltaY) > 1e-6)
+            {
+                var anchor = current.GetAnchorPoint();
+                current.SetAnchorPoint(new Coordinate2D(anchor.X + deltaX, anchor.Y + deltaY));
+            }
 
             // 2) text content + text style
             if (textElement != null)
@@ -457,11 +466,11 @@ namespace GeoCartoBridge
                                  ?? layout.FindElement(current.Name + "_bg");
                 if (background != null)
                 {
-                    var backgroundBounds = background.GetBounds(true);
                     if (Math.Abs(deltaX) > 1e-6 || Math.Abs(deltaY) > 1e-6)
                     {
-                        background.SetX(backgroundBounds.XMin + deltaX);
-                        background.SetY(backgroundBounds.YMin + deltaY);
+                        var backgroundAnchor = background.GetAnchorPoint();
+                        background.SetAnchorPoint(new Coordinate2D(
+                            backgroundAnchor.X + deltaX, backgroundAnchor.Y + deltaY));
                     }
                     if (edit.Visible.HasValue) background.SetVisible(edit.Visible.Value);
                 }

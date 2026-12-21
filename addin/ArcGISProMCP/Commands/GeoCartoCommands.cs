@@ -39,6 +39,16 @@ namespace ArcGISProMCP.Commands
                 + "scalebar/north-arrow/legend/graticule settings.",
                 p => Run(p, (op, body) => op.InspectLayoutAsync(body)));
 
+            CommandRouter.RegisterAsync("get_active_context", "view",
+                "Report the active ArcGIS Pro view: layout or map, name, active "
+                + "map frame and selected layout elements.",
+                p => Run(p, (op, body) => op.GetActiveContextAsync(body)));
+
+            CommandRouter.RegisterAsync("activate_view", "view",
+                "Activate an existing layout or map view, reusing an open pane "
+                + "when possible. Pass layout_name or map_name.",
+                p => Run(p, (op, body) => op.ActivateViewAsync(body)));
+
             CommandRouter.RegisterAsync("tweak_layout_element", Group,
                 "Edit one existing layout element in place: position, text, visibility "
                 + "and native typography/surround style.",

@@ -19,6 +19,78 @@ def _require_view(m):
     return live_view(m, required=True)
 
 
+@command("get_active_context", GROUP)
+def get_active_context(params):
+    """Report the active ArcGIS Pro view, layout/map name and layout selection."""
+    proj = project()
+    view = proj.activeView
+    data = {
+        "view_type": "none",
+        "layout_name": None,
+        "map_name": None,
+        "selected_count": 0,
+        "selected_elements": [],
+    }
+    if view is None:
+        return data
+    if hasattr(view, "map"):
+        data["view_type"] = "map"
+        data["map_name"] = getattr(getattr(view, "map", None), "name", None)
+        return data
+    data["view_type"] = "layout"
+    data["layout_name"] = getattr(view, "name", None)
+    try:
+        selected = view.getSelectedElements()
+    except Exception:
+        selected = []
+    try:
+        items = [{"name": getattr(e, "name", None),
+                  "type": type(e).__name__} for e in selected]
+        data["selected_count"] = len(items)
+        data["selected_elements"] = items
+    except Exception:
+        pass
+    return data
+
+
+@command("activate_view", GROUP)
+def activate_view(params):
+    """Activate an existing layout or map view, reusing its open view when possible."""
+    layout_name = params.get("layout_name")
+    map_name = params.get("map_name")
+    if bool(layout_name) == bool(map_name):
+        raise ValueError("activate_view needs exactly one of layout_name or map_name")
+    proj = project()
+    if layout_name:
+        layouts = proj.listLayouts(layout_name)
+        if not layouts:
+            raise ValueError("Layout not found: {}".format(layout_name))
+        layout = layouts[0]
+        try:
+            layout.openView()
+        except AttributeError:
+            raise RuntimeError("Layout.openView() needs ArcGIS Pro 3.0+")
+        active = proj.activeView
+        return {
+            "activated": True,
+            "view_type": "layout",
+            "layout_name": layout.name,
+            "active_view": getattr(active, "name", None),
+        }
+    m = get_map(map_name=map_name)
+    try:
+        m.openView()
+    except AttributeError:
+        raise RuntimeError("Map.openView() needs ArcGIS Pro 3.0+")
+    active = proj.activeView
+    return {
+        "activated": True,
+        "view_type": "map",
+        "map_name": m.name,
+        "active_view": getattr(getattr(active, "map", None), "name", None),
+    }
+
+
 @command("get_map_view", GROUP)
 def get_map_view(params):
     """Current camera position: centre, scale, rotation and visible extent."""

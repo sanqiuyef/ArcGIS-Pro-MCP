@@ -643,6 +643,18 @@ CATALOG: List[Tool] = [
       "Requires the map's tab to be open in ArcGIS Pro.",
       MAP_NAME),
 
+    T("get_active_context", "View",
+      "Report the active ArcGIS Pro view: whether it is a layout or map, its "
+      "name, the active map frame, and the selected layout elements. Use "
+      "before acting on 'this / selected' to resolve the target."),
+
+    T("activate_view", "View",
+      "Activate an existing layout or map view in the Pro UI, reusing an "
+      "already-open pane instead of opening a duplicate tab. Pass exactly one "
+      "of layout_name or map_name.",
+      P("layout_name", "str", None, "Layout to activate."),
+      P("map_name", "str", None, "Map to activate.")),
+
     T("set_map_view", "View",
       "Move the map view: set an extent, a centre point, a scale and/or a "
       "rotation.",
