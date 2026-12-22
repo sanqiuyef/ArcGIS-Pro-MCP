@@ -81,12 +81,14 @@ namespace ArcGISProMCP
         protected override void Uninitialize()
         {
             try { Log(Mcp.Stop()); } catch { /* shutting down */ }
+            try { Commands.GeoCartoPythonCommands.Shutdown(); } catch { /* shutting down */ }
             base.Uninitialize();
         }
 
         protected override bool CanUnload()
         {
             Mcp.Stop();
+            try { Commands.GeoCartoPythonCommands.Shutdown(); } catch { }
             return true;
         }
     }

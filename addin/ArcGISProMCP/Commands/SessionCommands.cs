@@ -8,6 +8,7 @@ using ArcGIS.Desktop.Core;
 using ArcGIS.Desktop.Layouts;
 using ArcGIS.Desktop.Mapping;
 using ArcGISProMCP.Clients;
+using ArcGIS.Desktop.Framework.Threading.Tasks;
 using ArcGISProMCP.Bridge;
 
 namespace ArcGISProMCP.Commands
@@ -266,36 +267,110 @@ namespace ArcGISProMCP.Commands
             try
             {
                 var continueOnError = parameters.GetBool("continue_on_error");
+                var items = parameters.GetObjectList("commands").ToList();
                 var results = new List<Dictionary<string, object>>();
                 var failed = 0;
                 var step = 0;
 
-                foreach (var item in parameters.GetObjectList("commands"))
+                // Consecutive synchronous MCT commands run inside one QueuedTask.Run
+                // instead of hopping onto the MCT once per step. Async commands
+                // (Python cartography, GP wrappers) and unknown commands still go
+                // through the ordinary dispatch path.
+                var index = 0;
+                while (index < items.Count)
                 {
-                    step++;
-                    var command = item.Require("command");
-                    var stepParameters = item.Raw("params");
+                    var first = items[index];
+                    var firstName = first.GetString("command");
+                    if (!string.IsNullOrEmpty(firstName)
+                        && CommandRouter.IsInlineMctCommand(firstName))
+                    {
+                        var group = new List<Params>();
+                        while (index < items.Count)
+                        {
+                            var candidate = items[index];
+                            var candidateName = candidate.GetString("command");
+                            if (candidateName == null
+                                || !CommandRouter.IsInlineMctCommand(candidateName))
+                                break;
+                            group.Add(candidate);
+                            index++;
+                        }
 
-                    var entry = new Dictionary<string, object>
+                        var outcome = await QueuedTask.Run(() =>
+                        {
+                            var entries = new List<Dictionary<string, object>>();
+                            foreach (var item in group)
+                            {
+                                step++;
+                                var command = item.GetString("command");
+                                var stepParameters = item.Raw("params");
+                                var entry = new Dictionary<string, object>
+                                {
+                                    ["step"] = step,
+                                    ["command"] = command,
+                                };
+                                try
+                                {
+                                    entry["data"] = CommandRouter.InvokeInlineMctCommand(
+                                        command, new Params(stepParameters));
+                                    entry["success"] = true;
+                                }
+                                catch (Exception exception)
+                                {
+                                    entry["success"] = false;
+                                    entry["error"] = Unwrap(exception).Message;
+                                    entries.Add(entry);
+                                    return new BatchInlineOutcome
+                                    {
+                                        Entries = entries,
+                                        Stopped = !continueOnError,
+                                        StoppedAt = step,
+                                        StoppedCommand = command,
+                                    };
+                                }
+                                entries.Add(entry);
+                            }
+                            return new BatchInlineOutcome { Entries = entries };
+                        }).ConfigureAwait(false);
+
+                        results.AddRange(outcome.Entries);
+                        if (outcome.Stopped)
+                        {
+                            failed += outcome.Entries.Count(e => !(bool)e["success"]);
+                            return new Dictionary<string, object>
+                            {
+                                ["results"] = results,
+                                ["completed"] = results.Count,
+                                ["failed"] = failed,
+                                ["stopped_at"] = outcome.StoppedAt,
+                                ["message"] = $"Step {outcome.StoppedAt} ({outcome.StoppedCommand}) failed and the "
+                                              + "batch stopped. Pass continue_on_error to run the rest anyway.",
+                            };
+                        }
+                        continue;
+                    }
+
+                    index++;
+                    step++;
+                    var command2 = first.Require("command");
+                    var params2 = first.Raw("params");
+                    var entry2 = new Dictionary<string, object>
                     {
                         ["step"] = step,
-                        ["command"] = command,
+                        ["command"] = command2,
                     };
-
                     try
                     {
-                        entry["data"] = await CommandRouter.DispatchAsync(
-                            command, new Params(stepParameters), stepParameters)
-                            .ConfigureAwait(false);
-                        entry["success"] = true;
+                        entry2["data"] = await CommandRouter.DispatchAsync(
+                            command2, new Params(params2), params2).ConfigureAwait(false);
+                        entry2["success"] = true;
                     }
                     catch (Exception exception)
                     {
                         failed++;
-                        entry["success"] = false;
-                        entry["error"] = Unwrap(exception).Message;
-                        results.Add(entry);
-
+                        entry2["success"] = false;
+                        entry2["error"] = Unwrap(exception).Message;
+                        results.Add(entry2);
                         if (!continueOnError)
                             return new Dictionary<string, object>
                             {
@@ -303,14 +378,13 @@ namespace ArcGISProMCP.Commands
                                 ["completed"] = results.Count,
                                 ["failed"] = failed,
                                 ["stopped_at"] = step,
-                                ["message"] = $"Step {step} ({command}) failed and the "
+                                ["message"] = $"Step {step} ({command2}) failed and the "
                                               + "batch stopped. Pass continue_on_error "
                                               + "to run the rest anyway.",
                             };
                         continue;
                     }
-
-                    results.Add(entry);
+                    results.Add(entry2);
                 }
 
                 return new Dictionary<string, object>
@@ -324,6 +398,14 @@ namespace ArcGISProMCP.Commands
             {
                 Interlocked.Exchange(ref _inBatch, 0);
             }
+        }
+
+        private sealed class BatchInlineOutcome
+        {
+            public List<Dictionary<string, object>> Entries;
+            public bool Stopped;
+            public int StoppedAt;
+            public string StoppedCommand;
         }
 
         private static int _inBatch;

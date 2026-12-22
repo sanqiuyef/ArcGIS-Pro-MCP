@@ -38,16 +38,12 @@ namespace ArcGISProMCP.Commands
         public static void Register()
         {
             Add("classify_values", "Skew-aware adaptive breaks for a numeric sample.");
-            Add("get_thematic_preset", "Resolve a thematic pattern preset by ID or alias.");
-            Add("get_landcover_table", "Land-cover classes as unique-value colour rows.");
-            Add("sample_palette", "Interpolate a publication palette to N RGB classes.");
             Add("run_map_qa", "Run the 24 academic cartography QA rules.");
             Add("academic_preflight", "Inspect a real layout and run the 24 QA rules.");
             Add("check_figure_consistency", "Compare extent/breaks/colors across a figure series.");
             Add("cloud_cache_stats", "Inspect the GeoCarto raster hot-cache directory.");
             Add("optimize_layout", "Collision-free journal layout placement (T05).");
             Add("render_academic_map", "Plan an academic figure (or drive the live bridge).");
-            Add("list_academic_templates", "List GeoCarto academic templates and presets.");
             Add("analyze_water_context", "Detect coastal/lake context and recommend basemaps.");
             Add("plan_multipanel_layout", "Plan triple, pair, inset or small-multiples panels.");
             Add("get_spatial_stats_symbology", "CIM symbology for spatial statistics and rivers.");
@@ -109,6 +105,30 @@ namespace ArcGISProMCP.Commands
                 "academic_preflight", JsonSerializer.SerializeToElement(merged)).ConfigureAwait(false);
         }
 
+        // One long-lived Python worker per add-in process: importing the GeoCarto
+        // package and its dependencies once avoids ~0.3-0.5 s of interpreter start-up
+        // on every remaining Python-backed cartography call. One request at a time
+        // (the engine is single-threaded anyway); a broken worker is killed and the
+        // call falls back to the old one-off child process.
+        private static readonly SemaphoreSlim WorkerGate = new SemaphoreSlim(1, 1);
+        private static Process _workerProcess;
+
+        public static void Shutdown()
+        {
+            try
+            {
+                var proc = _workerProcess;
+                _workerProcess = null;
+                if (proc != null && !proc.HasExited)
+                {
+                    try { proc.StandardInput.WriteLine("__EXIT__"); proc.StandardInput.Flush(); } catch { }
+                    if (!proc.WaitForExit(1500)) { try { proc.Kill(true); } catch { } }
+                }
+                try { proc?.Dispose(); } catch { }
+            }
+            catch { /* best effort on shutdown */ }
+        }
+
         private static async Task<object> RunToolAsync(string tool, JsonElement arguments)
         {
             var root = EnsureExtracted();
@@ -163,8 +183,24 @@ namespace ArcGISProMCP.Commands
                 });
                 File.WriteAllText(scriptPath, script, new UTF8Encoding(false));
 
-                await RunPythonProcessAsync(scriptPath, job, tool, resultPath)
-                    .ConfigureAwait(false);
+                var usedWorker = false;
+                try
+                {
+                    usedWorker = await RunWithWorkerAsync(job, root, resultPath)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception workerError)
+                {
+                    MCPModule.Log("geocarto warm worker failed (" + workerError.Message
+                                  + "); falling back to one-off Python process");
+                    Shutdown();
+                    usedWorker = false;
+                }
+                if (!usedWorker)
+                {
+                    await RunPythonProcessAsync(scriptPath, job, tool, resultPath)
+                        .ConfigureAwait(false);
+                }
 
                 if (!File.Exists(resultPath))
                 {
@@ -231,6 +267,141 @@ namespace ArcGISProMCP.Commands
         private static string QuoteArg(string value)
         {
             return "\"" + (value ?? "").Replace("\"", "\\\"") + "\"";
+        }
+
+        private static string WorkerScriptSource(string root)
+        {
+            var quotedRoot = JsonSerializer.Serialize(root);
+            return string.Join("\n", new[]
+            {
+                "import json, os, sys, traceback",
+                "root = " + quotedRoot,
+                "sys.path.insert(0, root)",
+                "ready_path = os.path.join(root, 'worker.ready')",
+                "try:",
+                "    from geocarto_pro.mcp_server import GeoCartoMCPServer",
+                "    server = GeoCartoMCPServer(bridge=None, star_state_path=None)",
+                "    with open(ready_path, 'w', encoding='utf-8') as handle:",
+                "        handle.write('READY')",
+                "except BaseException:",
+                "    sys.stderr.write(traceback.format_exc())",
+                "    raise",
+                "for line in sys.stdin:",
+                "    job = line.strip()",
+                "    if not job:",
+                "        continue",
+                "    if job == '__EXIT__':",
+                "        break",
+                "    request_path = os.path.join(job, 'request.json')",
+                "    result_path = os.path.join(job, 'result.json')",
+                "    done_path = os.path.join(job, 'result.done')",
+                "    payload = None",
+                "    try:",
+                "        with open(request_path, encoding='utf-8') as handle:",
+                "            request = json.load(handle)",
+                "        arguments = {k: v for k, v in (request.get('arguments') or {}).items() if v is not None}",
+                "        result = server.call_tool(request['tool'], arguments)",
+                "        payload = {'ok': True, 'result': result}",
+                "    except BaseException as exc:",
+                "        payload = {'ok': False, 'error': type(exc).__name__ + ': ' + str(exc),",
+                "                   'traceback': traceback.format_exc(limit=12)}",
+                "    try:",
+                "        with open(result_path, 'w', encoding='utf-8') as handle:",
+                "            json.dump(payload, handle, ensure_ascii=False, default=str)",
+                "    finally:",
+                "        try:",
+                "            with open(done_path, 'w', encoding='utf-8') as handle:",
+                "                handle.write('1')",
+                "        except OSError:",
+                "            pass",
+            });
+        }
+
+        private static ProcessStartInfo PythonStartInfo(string arguments, string workingDirectory)
+        {
+            var start = new ProcessStartInfo
+            {
+                FileName = FindProPython(),
+                Arguments = arguments,
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            start.Environment["PYTHONUTF8"] = "1";
+            start.Environment["PYTHONIOENCODING"] = "utf-8";
+            return start;
+        }
+
+        private static async Task<bool> RunWithWorkerAsync(string job, string root, string resultPath)
+        {
+            await WorkerGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_workerProcess == null || _workerProcess.HasExited)
+                {
+                    var scriptPath = Path.Combine(root, "worker.py");
+                    File.WriteAllText(scriptPath, WorkerScriptSource(root), new UTF8Encoding(false));
+                    var readyPath = Path.Combine(root, "worker.ready");
+                    try { File.Delete(readyPath); } catch { }
+                    var process = new Process
+                    {
+                        StartInfo = PythonStartInfo(QuoteArg(scriptPath), root),
+                    };
+                    process.Start();
+                    // Drain both pipes so the child can never block on a full buffer.
+                    var stdout = process.StandardOutput.ReadToEndAsync();
+                    var stderr = process.StandardError.ReadToEndAsync();
+                    var deadline = DateTime.UtcNow.AddSeconds(60);
+                    while (!File.Exists(readyPath))
+                    {
+                        if (process.HasExited)
+                        {
+                            var detail = "";
+                            try { detail = await stderr.ConfigureAwait(false); } catch { }
+                            throw new InvalidOperationException(
+                                "GeoCarto Python worker exited during startup: " + detail);
+                        }
+                        if (DateTime.UtcNow > deadline)
+                        {
+                            try { process.Kill(true); } catch { }
+                            throw new InvalidOperationException(
+                                "GeoCarto Python worker did not become ready within 60 s.");
+                        }
+                        await Task.Delay(25).ConfigureAwait(false);
+                    }
+                    _workerProcess = process;
+                }
+
+                // Each job directory holds request.json; the worker drops result.json
+                // and then result.done. Polling the marker avoids depending on the
+                // child's stdout, which any tool print could disturb.
+                var donePath = Path.Combine(job, "result.done");
+                try { File.Delete(donePath); } catch { }
+                await _workerProcess.StandardInput.WriteLineAsync(job).ConfigureAwait(false);
+                await _workerProcess.StandardInput.FlushAsync().ConfigureAwait(false);
+                var waitUntil = DateTime.UtcNow.AddSeconds(TimeoutSeconds);
+                while (!File.Exists(donePath))
+                {
+                    if (_workerProcess.HasExited)
+                        throw new InvalidOperationException("GeoCarto Python worker exited mid-job.");
+                    if (DateTime.UtcNow > waitUntil)
+                    {
+                        try { _workerProcess.Kill(true); } catch { }
+                        Shutdown();
+                        throw new InvalidOperationException(
+                            "GeoCarto job timed out after " + TimeoutSeconds + " s.");
+                    }
+                    await Task.Delay(20).ConfigureAwait(false);
+                }
+                return File.Exists(resultPath);
+            }
+            finally
+            {
+                WorkerGate.Release();
+            }
         }
 
         private static async Task RunPythonProcessAsync(

@@ -70,6 +70,13 @@ CATALOG: List[Tool] = [
       "Project paths, default geodatabase and toolbox, maps, layouts, folder "
       "and database connections."),
 
+    T("project_snapshot", "Session",
+      "FAST orientation in one call: project paths, maps, layouts, active view and "
+      "a compact layer list (name/visibility/type). Prefer this over calling "
+      "get_project_info + get_layers + get_active_context separately.",
+      P("map_name", "str", None, "Map whose layers to return; defaults to the active/first map."),
+      P("include_basemap", "bool", False, "Include basemap layers.")),
+
     T("save_project", "Session",
       "Save the ArcGIS Pro project (.aprx), or save a copy elsewhere.",
       P("save_as_path", "str", None,
@@ -670,7 +677,8 @@ CATALOG: List[Tool] = [
     T("export_map_view", "View",
       "Render the map view to PNG and return the image so it can be looked "
       "at -- the way to visually check a map. Requires the map's tab to be "
-      "open in ArcGIS Pro.",
+      "open in ArcGIS Pro. For drafts pass width=800, height=600, dpi=72; "
+      "reserve full resolution for the final check.",
       P("output_path", "str", None,
         "Optional file to save to; omit for a temporary image."),
       P("width", "int", 1200, "Image width in pixels."),
@@ -823,7 +831,8 @@ CATALOG: List[Tool] = [
 
     T("export_layout", "Layouts",
       "Export a layout to PDF / PNG / JPEG / SVG / TIFF. PNG and JPEG come "
-      "back as an inline image so the result can be checked.",
+      "back as an inline image so the result can be checked. Prefer finalize_layout "
+      "when you also want a low-dpi preview in the same round trip.",
       P("layout_name", "str", REQUIRED, "Layout name."),
       P("output_path", "str", REQUIRED,
         "Output file; the format follows the extension."),
@@ -833,9 +842,22 @@ CATALOG: List[Tool] = [
 
     T("preview_layout", "Layouts",
       "Render a layout to a temporary image and return it, without writing a "
-      "file -- use it to visually check a layout while building it.",
+      "file -- use it to visually check a layout while building it. For the final "
+      "step prefer finalize_layout (preview + full-dpi export in one call).",
       P("layout_name", "str", REQUIRED, "Layout name."),
       P("dpi", "int", 100, "Render resolution."), returns_image=True),
+
+    T("finalize_layout", "Layouts",
+      "FAST one-call finish: export the final layout (PDF/PNG/JPG/TIF at full dpi) AND "
+      "render a low-dpi preview image in the same round trip. Use this instead of "
+      "preview_layout + export_layout. Iterate at low preview_dpi, finish once.",
+      P("layout_name", "str", REQUIRED, "Layout name."),
+      P("output_path", "str", REQUIRED,
+        "Final output file; the format follows the extension."),
+      P("dpi", "int", 300, "Final export resolution."),
+      P("preview", "bool", True, "Also render and return a low-dpi preview image."),
+      P("preview_dpi", "int", 100, "Preview render resolution."),
+      returns_image=True),
 
     T("export_map_series", "Layouts",
       "Export a layout's map series (map book) to a multi-page PDF.",
@@ -1377,8 +1399,8 @@ CATALOG: List[Tool] = [
       "running. The add-in itself has no pump to stop."),
 
     T("run_batch", "Utility",
-      "Run several commands in one round trip -- much faster for multi-step "
-      "workflows.",
+      "Run several commands in one round trip -- use this instead of separate tool "
+      "calls for multi-step workflows (consecutive C# commands also share one MCT task).",
       P("commands", "list[dict]", REQUIRED,
         'e.g. [{"command": "set_layer_visibility", "params": {"layer_name": '
         '"roads", "visible": true}}].'),

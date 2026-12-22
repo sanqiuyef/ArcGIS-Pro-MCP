@@ -54,6 +54,11 @@ Working on real data: these tools edit the user's open project. Prefer
 non-destructive steps, use save_project deliberately, and confirm before bulk
 edits or deletes. export_map_view and preview_layout return images, so the map
 can be checked visually after a change.
+
+Speed: call project_snapshot once to orient instead of several list calls;
+combine multi-step work in run_batch (one round trip); iterate layouts at low
+preview_dpi and finish with finalize_layout (preview + full-dpi export in one
+call). Avoid repeated full-resolution exports.
 """
 
 mcp = FastMCP("ArcGIS Pro MCP", instructions=INSTRUCTIONS)

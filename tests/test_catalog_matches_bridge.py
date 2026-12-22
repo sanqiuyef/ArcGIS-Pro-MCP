@@ -16,6 +16,9 @@ from arcgis_pro_mcp.catalog import BY_NAME  # noqa: E402
 # Commands that exist on the bridge but are deliberately not exposed as tools.
 INTERNAL_ONLY = {"get_last_traceback"}
 
+# Tools implemented directly in the C# add-in (no Python bridge handler needed).
+ADDIN_ONLY = {"project_snapshot", "finalize_layout"}
+
 
 def bridge_commands():
     names = set()
@@ -32,7 +35,7 @@ def bridge_commands():
 
 
 def test_every_tool_has_a_handler():
-    missing = sorted(set(BY_NAME) - bridge_commands())
+    missing = sorted(set(BY_NAME) - bridge_commands() - ADDIN_ONLY)
     assert not missing, f"Tools with no bridge handler: {missing}"
 
 

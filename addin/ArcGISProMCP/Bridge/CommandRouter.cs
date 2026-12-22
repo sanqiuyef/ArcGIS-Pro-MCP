@@ -72,6 +72,19 @@ namespace ArcGISProMCP.Bridge
             };
         }
 
+        /// <summary>True for registered synchronous commands that must run on the MCT.</summary>
+        public static bool IsInlineMctCommand(string command)
+        {
+            return command != null && Commands.TryGetValue(command, out var registration)
+                   && registration.AsyncHandler == null && registration.RunOnMct;
+        }
+
+        /// <summary>Invoke an inline synchronous command; caller must already be inside QueuedTask.Run.</summary>
+        public static object InvokeInlineMctCommand(string command, Params parameters)
+        {
+            return Commands[command].Handler(parameters);
+        }
+
         public static bool Knows(string command)
         {
             return command != null && Commands.ContainsKey(command);

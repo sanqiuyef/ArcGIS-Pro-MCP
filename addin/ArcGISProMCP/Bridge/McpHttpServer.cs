@@ -251,9 +251,12 @@ namespace ArcGISProMCP.Bridge
                 },
                 ["instructions"] =
                     "Control the ArcGIS Pro session this add-in is running inside. "
-                    + "Start with get_project_info or get_layers. map_name defaults to "
-                    + "the active map. Anything not covered by a tool can be run with "
-                    + "run_geoprocessing_tool; check a tool's parameters first with "
+                    + "Start with project_snapshot (one call: project, maps, layouts, active "
+                    + "view and compact layers). map_name defaults to the active map. "
+                    + "Batch multi-step work with run_batch (one round trip). For layouts "
+                    + "iterate at low preview_dpi and finish with finalize_layout (preview "
+                    + "+ full-dpi export in one call). Anything not covered by a tool can "
+                    + "be run with run_geoprocessing_tool; check its parameters first with "
                     + "describe_geoprocessing_tool.",
             };
         }

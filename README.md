@@ -32,7 +32,7 @@ falls through three layers, and takes the fastest one that can answer it:
 
 | | | |
 |---|---|---|
-| **1** | **141 named tools** | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 123 are C# commands that execute inside ArcGIS Pro's own process, most in about **9 ms** each; 16 cartography algorithms run with Pro's bundled Python in a child process. |
+| **1** | **148 named tools** | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 132 are C# commands that execute inside ArcGIS Pro's own process, most in a few milliseconds; 4 cartography lookups now also run in C#, and 14 heavier cartography algorithms run in one persistent warm Python worker (Pro's bundled python.exe). |
 | **2** | **Every geoprocessing tool** | `run_geoprocessing_tool` runs any of Pro's ~2,000 tools by name, with named parameters rather than a positional list to miscount. Still in-process, still C#. |
 | **3** | **Arbitrary arcpy** | `execute_arcpy_code` hands Python straight to arcpy in the running application, with the open project available. Whatever the layers above have no tool for, this reaches. |
 
@@ -302,7 +302,7 @@ connected, and the last error.
 
 <!-- TOOLS:START -->
 
-**141 tools.** Anything not listed is still reachable through `run_geoprocessing_tool` or `execute_arcpy_code`.
+**148 tools.** Anything not listed is still reachable through `run_geoprocessing_tool` or `execute_arcpy_code`.
 
 ### Session and project (14)
 
@@ -576,10 +576,27 @@ itself (no pump / nothing to stop) when it is not. The bridge (127.0.0.1:6521)
 is only a fallback for `execute_arcpy_code`, used if Calculate Value ever stops
 running code; nothing needs to start it.
 
-Sixteen further tools -- the GeoCarto-Pro cartography engine -- also run in
-ArcGIS Pro's Python, but with Pro's bundled python.exe in a child process
-rather than through that bridge. Their code and JSON presets are embedded in
-the add-in and extracted once to `%LOCALAPPDATA%\ArcGIS-MCP\geocarto`.
+Cartography tools -- the GeoCarto-Pro engine -- ship inside the add-in.
+`get_thematic_preset`, `get_landcover_table`, `sample_palette` and
+`list_academic_templates` are served by C# directly from the embedded preset
+JSON (no Python process, ~1-25 ms per call). The remaining 14 algorithm-heavy
+cartography tools run in one persistent warm Python worker (Pro's bundled
+python.exe) instead of spawning a fresh interpreter per call; a failed worker
+falls back to the one-off child process automatically.
+
+### Speed helpers
+
+- `project_snapshot` — one call for project paths, maps, layouts, active view
+  and a compact layer list (~40 ms) instead of `get_project_info` + `get_layers`
+  + `get_active_context`.
+- `finalize_layout` — renders a low-DPI preview (returned as an image) and
+  exports the final PDF/PNG/JPG/TIF at full DPI in the same round trip, instead
+  of separate `preview_layout` + `export_layout` turns.
+- `run_batch` — groups multi-step edits into one round trip; consecutive
+  synchronous C# commands now execute inside a single `QueuedTask.Run` on the
+  Main CIM Thread instead of hopping onto it per step.
+- Model instructions and tool descriptions now point to these fast paths and
+  suggest drafting layouts/map views at low DPI before the final export.
 
 More detail in [docs/](docs/).
 
