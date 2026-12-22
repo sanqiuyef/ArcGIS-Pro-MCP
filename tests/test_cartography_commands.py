@@ -70,7 +70,7 @@ def test_geocarto_sources_are_present():
     assert wrapper.is_file()
 
 
-def test_geocarto_python_engine_is_present():
+def test_geocarto_python_engine_is_kept_for_reference():
     package = ROOT / "addin" / "ArcGISProMCP" / "GeoCarto" / "python" / "geocarto_pro"
     assert (package / "mcp_server.py").is_file()
     for asset in ("academic-templates.json", "cartography-rules.json",
@@ -79,12 +79,13 @@ def test_geocarto_python_engine_is_present():
         assert (package / "assets" / asset).is_file(), asset
     csproj = (ROOT / "addin" / "ArcGISProMCP" / "ArcGISProMCP.csproj").read_text(
         encoding="utf-8")
-    assert "GeoCarto\\python\\geocarto_pro\\*.py" in csproj
-    assert "GeoCarto\\python\\geocarto_pro\\assets\\*.json" in csproj
+    # Runtime is pure C#: the Python engine is kept as source reference only and is not embedded.
+    assert r"geocarto_pro\*.py" not in csproj
+    assert "python\geocarto_pro\assets\*.json" in csproj
 
 
 if __name__ == "__main__":
     test_cartography_tools_have_csharp_commands()
     test_geocarto_sources_are_present()
-    test_geocarto_python_engine_is_present()
+    test_geocarto_python_engine_is_kept_for_reference()
     print(f"OK -- {len(CARTOGRAPHY)} cartography commands registered in C#")

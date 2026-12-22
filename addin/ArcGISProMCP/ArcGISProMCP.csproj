@@ -33,7 +33,7 @@
 
     <PackageType>addin</PackageType>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>1.3.0</Version>
+    <Version>1.5.0</Version>
     <Company>ArcGIS Pro MCP</Company>
     <Product>ArcGIS Pro MCP</Product>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -121,14 +121,8 @@
     <EmbeddedResource Include="Resources\tools.json"
                       Condition="Exists('Resources\tools.json')" />
     <!--
-      GeoCarto-Pro's Python cartography engine (MIT) and its JSON presets.
-      Extracted once under %LOCALAPPDATA%\ArcGIS-MCP\geocarto and executed by
-      Pro's own Python through management.CalculateValue, so the rich offline
-      algorithms ship inside the single .esriAddinX.
+      GeoCarto JSON presets (the algorithms themselves are compiled C# under GeoCarto/).
     -->
-    <EmbeddedResource Include="GeoCarto\python\geocarto_pro\*.py">
-      <LogicalName>geocarto/geocarto_pro/%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
     <EmbeddedResource Include="GeoCarto\python\geocarto_pro\assets\*.json">
       <LogicalName>geocarto/geocarto_pro/assets/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

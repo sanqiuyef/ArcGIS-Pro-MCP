@@ -17,7 +17,7 @@ namespace ArcGISProMCP.Commands
             GeoCartoCommands.Register();
             PerformanceCommands.Register();
             CartographyDataCommands.Register();
-            GeoCartoPythonCommands.Register();
+            GeoCartoEngineCommands.Register();
             CatalogCommands.Register();
             MapCommands.Register();
             EditCommands.Register();
