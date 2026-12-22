@@ -32,7 +32,7 @@ falls through three layers, and takes the fastest one that can answer it:
 
 | | | |
 |---|---|---|
-| **1** | **148 named tools** | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. 132 are C# commands that execute inside ArcGIS Pro's own process, most in a few milliseconds; 4 cartography lookups now also run in C#, and 14 heavier cartography algorithms run in one persistent warm Python worker (Pro's bundled python.exe). |
+| **1** | **148 named tools** | Layers, attributes, selections, symbology, layouts, academic cartography, rasters, editing — the work of an ordinary day. All 148 commands are C# and execute inside ArcGIS Pro's own process, most in a few milliseconds; the cartography engine is compiled C# too (the original GeoCarto-Pro Python source is kept in the repo for reference only and is not executed at runtime). |
 | **2** | **Every geoprocessing tool** | `run_geoprocessing_tool` runs any of Pro's ~2,000 tools by name, with named parameters rather than a positional list to miscount. Still in-process, still C#. |
 | **3** | **Arbitrary arcpy** | `execute_arcpy_code` hands Python straight to arcpy in the running application, with the open project available. Whatever the layers above have no tool for, this reaches. |
 
@@ -576,13 +576,15 @@ itself (no pump / nothing to stop) when it is not. The bridge (127.0.0.1:6521)
 is only a fallback for `execute_arcpy_code`, used if Calculate Value ever stops
 running code; nothing needs to start it.
 
-Cartography tools -- the GeoCarto-Pro engine -- ship inside the add-in.
-`get_thematic_preset`, `get_landcover_table`, `sample_palette` and
-`list_academic_templates` are served by C# directly from the embedded preset
-JSON (no Python process, ~1-25 ms per call). The remaining 14 algorithm-heavy
-cartography tools run in one persistent warm Python worker (Pro's bundled
-python.exe) instead of spawning a fresh interpreter per call; a failed worker
-falls back to the one-off child process automatically.
+Cartography tools -- the GeoCarto-Pro engine -- are **compiled C#** inside the
+add-in (GeoCarto/*.cs): classification, QA, layout optimization, academic render
+planning, water context, admin boundary fetch, terrain profile and spatial
+evolution. JSON presets and assets are embedded; no Python process is started at
+runtime (~1-60 ms per call). A few branches that previously leaned on GDAL
+(cloud STAC/COG requests, projected Shapefile/GPKG output, raster water-ratio)
+return an explicit unsupported error rather than silently degrading. The original
+GeoCarto-Pro Python source remains under GeoCarto/python/ as reference material
+only and is no longer embedded in the add-in.
 
 ### Speed helpers
 
@@ -643,8 +645,8 @@ AGPL Section 7 permission for linking with the ArcGIS Pro SDK.
 
 The **Cartography** tools are ported from **GeoCarto-Pro** (MIT,
 <https://github.com/kongchenxu792-cell/GeoCarto-Pro>): its Pro SDK layout engine
-runs in-process here, and its offline Python cartography engine is embedded and
-executed by Pro's own Python — neither needs GeoCarto's separate HTTP bridge.
+and offline cartography algorithms were ported to C# and run in-process here —
+neither needs GeoCarto's separate HTTP bridge or Python at runtime.
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the files and licence text.
 
 ---

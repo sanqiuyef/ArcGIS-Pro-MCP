@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -2482,7 +2483,15 @@ namespace ArcGISProMCP.GeoCarto
         {
             private string _path;
             private long[] _stripOffsets;
+            private long[] _stripByteCounts;
             private int _rowsPerStrip;
+            private bool _tiled;
+            private int _tileWidth;
+            private int _tileLength;
+            private long[] _tileOffsets;
+            private long[] _tileByteCounts;
+            private int _compression;
+            private int _predictor;
             private int _bits;
             private int _sampleFormat;
             private int _bytesPerSample;
@@ -2769,28 +2778,13 @@ namespace ArcGISProMCP.GeoCarto
                         if (values.Length >= 1)
                             compression = (int)values[0];
                     }
-                    if (compression != 1)
+                    if (compression != 1 && compression != 5 && compression != 8
+                        && compression != 32946 && compression != 32773)
                         throw new TerrainProfileException("DEM " + path
                             + ": compressed GeoTIFF (compression=" + compression
-                            + ") is not supported by the pure-C# reader; save the DEM "
-                            + "uncompressed (or as an ESRI ASCII grid .asc)");
-
-                    if (entries.ContainsKey(317))
-                    {
-                        long[] values = ReadTagUInts(317);
-                        if (values.Length >= 1 && values[0] != 1)
-                            throw new TerrainProfileException("DEM " + path
-                                + ": TIFF predictor " + values[0]
-                                + " is not supported by the pure-C# reader; save the DEM "
-                                + "with predictor=1 or as an ESRI ASCII grid (.asc)");
-                    }
-
-                    if (entries.ContainsKey(322) || entries.ContainsKey(323)
-                        || entries.ContainsKey(324) || entries.ContainsKey(325))
-                        throw new TerrainProfileException("DEM " + path
-                            + ": tiled GeoTIFFs are not supported by the pure-C# reader; "
-                            + "convert the DEM to a stripped uncompressed GeoTIFF or an ESRI "
-                            + "ASCII grid (.asc)");
+                            + ") is not supported by the pure-C# reader; supported compression "
+                            + "values are none (1), LZW (5), Deflate (8/32946) and "
+                            + "PackBits (32773)");
 
                     if (!entries.ContainsKey(258))
                         throw new TerrainProfileException("DEM " + path
@@ -2828,24 +2822,91 @@ namespace ArcGISProMCP.GeoCarto
                             + " (expected unsigned integer, signed integer or float)");
                     }
 
-                    if (!entries.ContainsKey(273))
-                        throw new TerrainProfileException("DEM " + path
-                            + ": TIFF raster is missing StripOffsets");
-                    long[] stripOffsets = ReadTagUInts(273);
-
-                    int rowsPerStrip = rows;
-                    if (entries.ContainsKey(278))
+                    int predictor = 1;
+                    if (entries.ContainsKey(317))
                     {
-                        long[] values = ReadTagUInts(278);
-                        if (values.Length >= 1 && values[0] > 0)
-                            rowsPerStrip = values[0] > rows ? rows : (int)values[0];
+                        long[] values = ReadTagUInts(317);
+                        if (values.Length >= 1)
+                            predictor = (int)values[0];
                     }
-                    if (rowsPerStrip <= 0)
-                        rowsPerStrip = rows;
-                    int stripsNeeded = (rows + rowsPerStrip - 1) / rowsPerStrip;
-                    if (stripOffsets.Length < stripsNeeded)
+                    if (predictor != 1 && predictor != 2)
                         throw new TerrainProfileException("DEM " + path
-                            + ": TIFF StripOffsets count is smaller than the raster requires");
+                            + ": TIFF predictor " + predictor
+                            + " is not supported by the pure-C# reader; supported predictors "
+                            + "are 1 (none) and 2 (horizontal differencing)");
+                    if (predictor == 2 && sampleFormat == 3)
+                        throw new TerrainProfileException("DEM " + path
+                            + ": TIFF horizontal predictor (predictor=2) is not supported for "
+                            + "floating-point samples");
+                    if (predictor == 2 && bits != 8 && bits != 16 && bits != 32)
+                        throw new TerrainProfileException("DEM " + path
+                            + ": TIFF horizontal predictor (predictor=2) is only supported "
+                            + "for 8/16/32-bit integer samples");
+
+                    bool tiled = entries.ContainsKey(322) || entries.ContainsKey(323)
+                        || entries.ContainsKey(324) || entries.ContainsKey(325);
+                    int tileWidth = 0;
+                    int tileLength = 0;
+                    long[] tileOffsets = null;
+                    long[] tileByteCounts = null;
+                    long[] stripOffsets = null;
+                    long[] stripByteCounts = null;
+                    int rowsPerStrip = rows;
+                    if (tiled)
+                    {
+                        if (!entries.ContainsKey(322) || !entries.ContainsKey(323)
+                            || !entries.ContainsKey(324) || !entries.ContainsKey(325))
+                            throw new TerrainProfileException("DEM " + path
+                                + ": malformed tiled TIFF: TileWidth, TileLength, "
+                                + "TileOffsets and TileByteCounts are all required");
+                        long[] tileWidthValues = ReadTagUInts(322);
+                        long[] tileLengthValues = ReadTagUInts(323);
+                        if (tileWidthValues.Length < 1 || tileLengthValues.Length < 1
+                            || tileWidthValues[0] <= 0 || tileLengthValues[0] <= 0
+                            || tileWidthValues[0] > int.MaxValue
+                            || tileLengthValues[0] > int.MaxValue)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": invalid TIFF TileWidth/TileLength");
+                        tileWidth = (int)tileWidthValues[0];
+                        tileLength = (int)tileLengthValues[0];
+                        tileOffsets = ReadTagUInts(324);
+                        tileByteCounts = ReadTagUInts(325);
+                        long tilesAcross = ((long)cols + tileWidth - 1) / tileWidth;
+                        long tilesDown = ((long)rows + tileLength - 1) / tileLength;
+                        long tilesNeeded = tilesAcross * tilesDown;
+                        if (tileOffsets.Length < tilesNeeded
+                            || tileByteCounts.Length < tilesNeeded)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": TIFF tile offset/count arrays are smaller than the "
+                                + "raster requires");
+                    }
+                    else
+                    {
+                        if (!entries.ContainsKey(273))
+                            throw new TerrainProfileException("DEM " + path
+                                + ": TIFF raster is missing StripOffsets");
+                        stripOffsets = ReadTagUInts(273);
+                        if (entries.ContainsKey(279))
+                            stripByteCounts = ReadTagUInts(279);
+
+                        if (entries.ContainsKey(278))
+                        {
+                            long[] values = ReadTagUInts(278);
+                            if (values.Length >= 1 && values[0] > 0)
+                                rowsPerStrip = values[0] > rows ? rows : (int)values[0];
+                        }
+                        if (rowsPerStrip <= 0)
+                            rowsPerStrip = rows;
+                        long stripsNeeded = ((long)rows + rowsPerStrip - 1) / rowsPerStrip;
+                        if (stripOffsets.Length < stripsNeeded)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": TIFF StripOffsets count is smaller than the raster "
+                                + "requires");
+                        if (compression != 1 && (stripByteCounts == null
+                                || stripByteCounts.Length < stripsNeeded))
+                            throw new TerrainProfileException("DEM " + path
+                                + ": compressed strip TIFF is missing StripByteCounts");
+                    }
 
                     double[] geotransform = null;
                     if (entries.ContainsKey(34264))
@@ -2957,7 +3018,15 @@ namespace ArcGISProMCP.GeoCarto
                     {
                         _path = path,
                         _stripOffsets = stripOffsets,
+                        _stripByteCounts = stripByteCounts,
                         _rowsPerStrip = rowsPerStrip,
+                        _tiled = tiled,
+                        _tileWidth = tileWidth,
+                        _tileLength = tileLength,
+                        _tileOffsets = tileOffsets,
+                        _tileByteCounts = tileByteCounts,
+                        _compression = compression,
+                        _predictor = predictor,
                         _bits = bits,
                         _sampleFormat = sampleFormat,
                         _bytesPerSample = bits / 8,
@@ -3029,6 +3098,16 @@ namespace ArcGISProMCP.GeoCarto
 
             public override SampledRaster ReadWindow(int xOff, int yOff, int xSize, int ySize)
             {
+                if (_tiled)
+                    return ReadWindowTiled(xOff, yOff, xSize, ySize);
+                if (_compression == 1 && _predictor == 1)
+                    return ReadWindowStripsUncompressed(xOff, yOff, xSize, ySize);
+                return ReadWindowStripsDecoded(xOff, yOff, xSize, ySize);
+            }
+
+            private SampledRaster ReadWindowStripsUncompressed(int xOff, int yOff, int xSize,
+                int ySize)
+            {
                 var raster = new SampledRaster
                 {
                     Rows = ySize,
@@ -3066,6 +3145,556 @@ namespace ArcGISProMCP.GeoCarto
                     }
                 }
                 return raster;
+            }
+
+            private SampledRaster ReadWindowStripsDecoded(int xOff, int yOff, int xSize,
+                int ySize)
+            {
+                var raster = new SampledRaster
+                {
+                    Rows = ySize,
+                    Cols = xSize,
+                    Values = new double[xSize * ySize],
+                };
+                long rowBytes = (long)Cols * _bytesPerSample;
+                using (var stream = new FileStream(_path, FileMode.Open, FileAccess.Read,
+                           FileShare.Read))
+                {
+                    int row = yOff;
+                    int rowEnd = yOff + ySize;
+                    while (row < rowEnd)
+                    {
+                        int stripIndex = row / _rowsPerStrip;
+                        if (stripIndex < 0 || stripIndex >= _stripOffsets.Length)
+                            throw new TerrainProfileException("DEM " + _path
+                                + ": cannot read the DEM window touched by the profile line "
+                                + "(strip index is out of range)");
+                        int stripFirstRow = stripIndex * _rowsPerStrip;
+                        int stripRows = Math.Min(_rowsPerStrip, Rows - stripFirstRow);
+                        if (stripRows <= 0)
+                            throw new TerrainProfileException("DEM " + _path
+                                + ": cannot read the DEM window touched by the profile line "
+                                + "(strip has no rows)");
+                        long expectedLong = (long)stripRows * rowBytes;
+                        if (expectedLong <= 0 || expectedLong > int.MaxValue)
+                            throw new TerrainProfileException("DEM " + _path
+                                + ": raster block is too large to decode");
+                        int expectedBytes = (int)expectedLong;
+                        long? blockLength = null;
+                        if (_compression != 1)
+                        {
+                            if (_stripByteCounts == null
+                                || stripIndex >= _stripByteCounts.Length)
+                                throw new TerrainProfileException("DEM " + _path
+                                    + ": compressed strip TIFF is missing StripByteCounts");
+                            blockLength = _stripByteCounts[stripIndex];
+                        }
+                        byte[] decoded = ReadAndDecodeBlock(stream, _stripOffsets[stripIndex],
+                            blockLength, expectedBytes, _path);
+                        if (decoded.Length < expectedBytes)
+                            throw new TerrainProfileException("DEM " + _path
+                                + ": decoded TIFF strip is smaller than its rows require");
+                        if (_predictor == 2)
+                            ApplyPredictor2(decoded, Cols, stripRows, _bits, _littleEndian,
+                                _path);
+
+                        int copyEndRow = Math.Min(rowEnd, stripFirstRow + stripRows);
+                        for (int globalRow = row; globalRow < copyEndRow; globalRow++)
+                        {
+                            int localRow = globalRow - stripFirstRow;
+                            int destRow = globalRow - yOff;
+                            int sourceRowBase = (int)((long)localRow * rowBytes);
+                            for (int colOffset = 0; colOffset < xSize; colOffset++)
+                            {
+                                int sourceOffset = sourceRowBase
+                                    + (xOff + colOffset) * _bytesPerSample;
+                                raster.Values[destRow * xSize + colOffset] =
+                                    DecodeSample(decoded, sourceOffset);
+                            }
+                        }
+                        row = copyEndRow;
+                    }
+                }
+                return raster;
+            }
+
+            private SampledRaster ReadWindowTiled(int xOff, int yOff, int xSize, int ySize)
+            {
+                var raster = new SampledRaster
+                {
+                    Rows = ySize,
+                    Cols = xSize,
+                    Values = new double[xSize * ySize],
+                };
+                long maxOutputLong = (long)_tileWidth * _tileLength * _bytesPerSample;
+                if (maxOutputLong <= 0 || maxOutputLong > int.MaxValue)
+                    throw new TerrainProfileException("DEM " + _path
+                        + ": TIFF tile is too large to decode");
+                int maxOutput = (int)maxOutputLong;
+                long fullTileBytes = (long)_tileLength * _tileWidth * _bytesPerSample;
+                long tilesAcross = ((long)Cols + _tileWidth - 1) / _tileWidth;
+                int txStart = xOff / _tileWidth;
+                int txEnd = (xOff + xSize - 1) / _tileWidth;
+                int tyStart = yOff / _tileLength;
+                int tyEnd = (yOff + ySize - 1) / _tileLength;
+                using (var stream = new FileStream(_path, FileMode.Open, FileAccess.Read,
+                           FileShare.Read))
+                {
+                    for (int ty = tyStart; ty <= tyEnd; ty++)
+                    {
+                        int tileY0 = ty * _tileLength;
+                        int effectiveRows = Math.Min(_tileLength, Rows - tileY0);
+                        if (effectiveRows <= 0)
+                            continue;
+                        for (int tx = txStart; tx <= txEnd; tx++)
+                        {
+                            int tileX0 = tx * _tileWidth;
+                            int effectiveCols = Math.Min(_tileWidth, Cols - tileX0);
+                            if (effectiveCols <= 0)
+                                continue;
+                            long tileIndex = (long)ty * tilesAcross + tx;
+                            if (tileIndex < 0 || tileIndex >= _tileOffsets.Length
+                                || tileIndex >= _tileByteCounts.Length)
+                                throw new TerrainProfileException("DEM " + _path
+                                    + ": cannot read the DEM window touched by the profile line "
+                                    + "(tile index is out of range)");
+                            byte[] decoded = ReadAndDecodeBlock(stream,
+                                _tileOffsets[tileIndex], _tileByteCounts[tileIndex],
+                                maxOutput, _path);
+                            int strideCols;
+                            int storedRows;
+                            if (decoded.Length >= fullTileBytes)
+                            {
+                                strideCols = _tileWidth;
+                                storedRows = _tileLength;
+                            }
+                            else
+                            {
+                                long trimmedColsLong = (long)_tileLength * effectiveCols
+                                    * _bytesPerSample;
+                                long trimmedRowsLong = (long)effectiveRows * _tileWidth
+                                    * _bytesPerSample;
+                                long trimmedBothLong = (long)effectiveRows * effectiveCols
+                                    * _bytesPerSample;
+                                if (decoded.Length == trimmedColsLong)
+                                {
+                                    strideCols = effectiveCols;
+                                    storedRows = _tileLength;
+                                }
+                                else if (decoded.Length == trimmedBothLong)
+                                {
+                                    strideCols = effectiveCols;
+                                    storedRows = effectiveRows;
+                                }
+                                else if (decoded.Length == trimmedRowsLong)
+                                {
+                                    strideCols = _tileWidth;
+                                    storedRows = effectiveRows;
+                                }
+                                else
+                                {
+                                    throw new TerrainProfileException("DEM " + _path
+                                        + ": decoded TIFF tile has " + decoded.Length
+                                        + " bytes, which does not match a "
+                                        + _tileWidth + "x" + _tileLength + " tile");
+                                }
+                            }
+                            if (_predictor == 2)
+                                ApplyPredictor2(decoded, strideCols, storedRows, _bits,
+                                    _littleEndian, _path);
+
+                            int copyX0 = Math.Max(xOff, tileX0);
+                            int copyX1 = Math.Min(xOff + xSize,
+                                Math.Min(Cols, tileX0 + strideCols));
+                            int copyY0 = Math.Max(yOff, tileY0);
+                            int copyY1 = Math.Min(yOff + ySize,
+                                Math.Min(Rows, tileY0 + storedRows));
+                            for (int globalRow = copyY0; globalRow < copyY1; globalRow++)
+                            {
+                                int localRow = globalRow - tileY0;
+                                int destRow = globalRow - yOff;
+                                int sourceRowBase = localRow * strideCols * _bytesPerSample;
+                                for (int globalCol = copyX0; globalCol < copyX1; globalCol++)
+                                {
+                                    int localCol = globalCol - tileX0;
+                                    int sourceOffset = sourceRowBase
+                                        + localCol * _bytesPerSample;
+                                    raster.Values[destRow * xSize + (globalCol - xOff)] =
+                                        DecodeSample(decoded, sourceOffset);
+                                }
+                            }
+                        }
+                    }
+                }
+                return raster;
+            }
+
+            private static byte[] ReadBytesAt(FileStream stream, long offset, int count,
+                string path)
+            {
+                if (offset < 0 || count < 0 || (long)offset + count > stream.Length)
+                    throw new TerrainProfileException("DEM " + path
+                        + ": cannot read the DEM window touched by the profile line "
+                        + "(block data lies outside the file)");
+                stream.Seek(offset, SeekOrigin.Begin);
+                return ReadExactly(stream, count);
+            }
+
+            private byte[] ReadAndDecodeBlock(FileStream stream, long offset, long? byteCount,
+                int maxOutput, string path)
+            {
+                if (maxOutput < 0)
+                    maxOutput = 0;
+                if (_compression == 1)
+                {
+                    long count = maxOutput;
+                    if (byteCount.HasValue)
+                    {
+                        if (byteCount.Value < 0)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": malformed TIFF block length");
+                        count = Math.Min(byteCount.Value, (long)maxOutput);
+                    }
+                    if (count > int.MaxValue)
+                        throw new TerrainProfileException("DEM " + path
+                            + ": TIFF block is too large to read");
+                    return ReadBytesAt(stream, offset, (int)count, path);
+                }
+                if (!byteCount.HasValue || byteCount.Value < 0
+                    || byteCount.Value > int.MaxValue)
+                    throw new TerrainProfileException("DEM " + path
+                        + ": malformed compressed TIFF block length");
+                byte[] compressed = ReadBytesAt(stream, offset, (int)byteCount.Value, path);
+                switch (_compression)
+                {
+                    case 5:
+                        return DecodeLzw(compressed, maxOutput, path);
+                    case 8:
+                    case 32946:
+                        return DecodeDeflate(compressed, _compression, maxOutput, path);
+                    case 32773:
+                        return DecodePackBits(compressed, maxOutput, path);
+                    default:
+                        throw new TerrainProfileException("DEM " + path
+                            + ": unsupported TIFF compression " + _compression);
+                }
+            }
+
+            private static byte[] DecodeLzw(byte[] data, int maxOutput, string path)
+            {
+                if (maxOutput < 0)
+                    maxOutput = 0;
+                byte[] output = new byte[maxOutput];
+                int outLength = 0;
+                int[] prefix = new int[4096];
+                byte[] suffix = new byte[4096];
+                byte[] first = new byte[4096];
+                int[] lengths = new int[4096];
+                int[] stack = new int[4096];
+                for (int index = 0; index < 256; index++)
+                {
+                    prefix[index] = -1;
+                    suffix[index] = (byte)index;
+                    first[index] = (byte)index;
+                    lengths[index] = 1;
+                }
+                for (int index = 256; index < 4096; index++)
+                {
+                    prefix[index] = -1;
+                    lengths[index] = 0;
+                }
+
+                int codeWidth = 9;
+                int nextCode = 258;
+                int previous = -1;
+                int bitPosition = 0;
+                long totalBits = (long)data.Length * 8;
+                int ReadBits(int width)
+                {
+                    if ((long)bitPosition + width > totalBits)
+                        return -1;
+                    int value = 0;
+                    for (int bitIndex = 0; bitIndex < width; bitIndex++)
+                    {
+                        int byteIndex = bitPosition >> 3;
+                        int bit = (data[byteIndex] >> (7 - (bitPosition & 7))) & 1;
+                        value = (value << 1) | bit;
+                        bitPosition++;
+                    }
+                    return value;
+                }
+                void Emit(int entry)
+                {
+                    int length = lengths[entry];
+                    if (length <= 0 || (long)outLength + length > maxOutput)
+                        throw new TerrainProfileException("DEM " + path
+                            + ": LZW block expands past the expected raster block size");
+                    int current = entry;
+                    for (int index = length - 1; index >= 0; index--)
+                    {
+                        stack[index] = suffix[current];
+                        current = prefix[current];
+                    }
+                    for (int index = 0; index < length; index++)
+                        output[outLength++] = (byte)stack[index];
+                }
+
+                while (true)
+                {
+                    int code = ReadBits(codeWidth);
+                    if (code < 0)
+                        break;
+                    if (code == 256)
+                    {
+                        codeWidth = 9;
+                        nextCode = 258;
+                        previous = -1;
+                        continue;
+                    }
+                    if (code == 257)
+                        break;
+                    if (previous < 0)
+                    {
+                        if (code >= 256)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": invalid initial LZW code " + code);
+                        if (outLength >= maxOutput)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": LZW block expands past the expected raster block size");
+                        output[outLength++] = (byte)code;
+                        previous = code;
+                    }
+                    else
+                    {
+                        int entry;
+                        if (code == nextCode)
+                        {
+                            if (nextCode >= 4096)
+                                throw new TerrainProfileException("DEM " + path
+                                    + ": invalid LZW code " + code + " (table full)");
+                            prefix[nextCode] = previous;
+                            suffix[nextCode] = first[previous];
+                            first[nextCode] = first[previous];
+                            lengths[nextCode] = lengths[previous] + 1;
+                            entry = nextCode;
+                            nextCode++;
+                            Emit(entry);
+                            previous = entry;
+                        }
+                        else if (code < nextCode)
+                        {
+                            entry = code;
+                            if (nextCode < 4096)
+                            {
+                                prefix[nextCode] = previous;
+                                suffix[nextCode] = first[entry];
+                                first[nextCode] = first[previous];
+                                lengths[nextCode] = lengths[previous] + 1;
+                                nextCode++;
+                            }
+                            Emit(entry);
+                            previous = entry;
+                        }
+                        else
+                        {
+                            throw new TerrainProfileException("DEM " + path
+                                + ": invalid LZW code " + code + " (next code "
+                                + nextCode + ")");
+                        }
+                    }
+                    if (codeWidth < 12 && nextCode == (1 << codeWidth) - 1)
+                        codeWidth++;
+                }
+                if (outLength == output.Length)
+                    return output;
+                byte[] trimmed = new byte[outLength];
+                Array.Copy(output, trimmed, outLength);
+                return trimmed;
+            }
+
+            private static byte[] DecodeDeflate(byte[] data, int compression, int maxOutput,
+                string path)
+            {
+                bool looksZlib = data.Length >= 2 && (data[0] & 0x0F) == 8
+                    && (((data[0] << 8) | data[1]) % 31 == 0);
+                bool zlibFirst = compression == 8 || looksZlib;
+                if (compression == 32946 && !looksZlib)
+                    zlibFirst = false;
+
+                bool TryInflate(bool zlib, out byte[] result, out Exception error)
+                {
+                    result = null;
+                    error = null;
+                    try
+                    {
+                        using (var input = new MemoryStream(data, false))
+                        using (Stream decoder = zlib
+                                   ? (Stream)new ZLibStream(input,
+                                       System.IO.Compression.CompressionMode.Decompress)
+                                   : new DeflateStream(input,
+                                       System.IO.Compression.CompressionMode.Decompress))
+                        using (var output = new MemoryStream())
+                        {
+                            byte[] buffer = new byte[8192];
+                            int read;
+                            while ((read = decoder.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                if ((long)output.Length + read > maxOutput)
+                                    throw new TerrainProfileException("DEM " + path
+                                        + ": Deflate block expands past the expected raster "
+                                        + "block size");
+                                output.Write(buffer, 0, read);
+                            }
+                            result = output.ToArray();
+                            return true;
+                        }
+                    }
+                    catch (TerrainProfileException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                        return false;
+                    }
+                }
+
+                if (zlibFirst)
+                {
+                    if (TryInflate(true, out byte[] result, out Exception error))
+                        return result;
+                    if (TryInflate(false, out result, out Exception fallbackError))
+                        return result;
+                    throw new TerrainProfileException("DEM " + path
+                        + ": Deflate decompression failed ("
+                        + (error?.Message ?? fallbackError?.Message ?? "invalid stream")
+                        + ")");
+                }
+                else
+                {
+                    if (TryInflate(false, out byte[] result, out Exception error))
+                        return result;
+                    if (TryInflate(true, out result, out Exception fallbackError))
+                        return result;
+                    throw new TerrainProfileException("DEM " + path
+                        + ": Deflate decompression failed ("
+                        + (error?.Message ?? fallbackError?.Message ?? "invalid stream")
+                        + ")");
+                }
+            }
+
+            private static byte[] DecodePackBits(byte[] data, int maxOutput, string path)
+            {
+                if (maxOutput < 0)
+                    maxOutput = 0;
+                var output = new List<byte>();
+                if (output.Capacity < Math.Min(maxOutput, 65536))
+                    output.Capacity = Math.Min(maxOutput, 65536);
+                int index = 0;
+                while (index < data.Length)
+                {
+                    sbyte header = (sbyte)data[index++];
+                    if (header >= 0)
+                    {
+                        int count = header + 1;
+                        if (index + count > data.Length)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": PackBits block ended mid-run");
+                        if ((long)output.Count + count > maxOutput)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": PackBits block expands past the expected raster block "
+                                + "size");
+                        for (int offset = 0; offset < count; offset++)
+                            output.Add(data[index++]);
+                    }
+                    else if (header != -128)
+                    {
+                        int count = 1 - header;
+                        if (index >= data.Length)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": PackBits block ended mid-repeat");
+                        byte value = data[index++];
+                        if ((long)output.Count + count > maxOutput)
+                            throw new TerrainProfileException("DEM " + path
+                                + ": PackBits block expands past the expected raster block "
+                                + "size");
+                        for (int offset = 0; offset < count; offset++)
+                            output.Add(value);
+                    }
+                }
+                return output.ToArray();
+            }
+
+            private static void WriteU16(byte[] data, int offset, ushort value,
+                bool littleEndian)
+            {
+                if (littleEndian)
+                    BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(offset, 2), value);
+                else
+                    BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(offset, 2), value);
+            }
+
+            private static void WriteU32(byte[] data, int offset, uint value,
+                bool littleEndian)
+            {
+                if (littleEndian)
+                    BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset, 4), value);
+                else
+                    BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(offset, 4), value);
+            }
+
+            private static void ApplyPredictor2(byte[] data, int rowWidth, int rowCount,
+                int bits, bool littleEndian, string path)
+            {
+                if (rowWidth <= 0 || rowCount <= 0)
+                    return;
+                int bytesPerSample = bits / 8;
+                long rowBytesLong = (long)rowWidth * bytesPerSample;
+                if ((long)rowCount * rowBytesLong > data.Length)
+                    throw new TerrainProfileException("DEM " + path
+                        + ": predictor=2 block is smaller than its rows require");
+                for (int row = 0; row < rowCount; row++)
+                {
+                    int rowStart = (int)((long)row * rowBytesLong);
+                    if (bits == 8)
+                    {
+                        for (int col = 1; col < rowWidth; col++)
+                        {
+                            int current = rowStart + col;
+                            data[current] = (byte)(data[current] + data[current - 1]);
+                        }
+                    }
+                    else if (bits == 16)
+                    {
+                        for (int col = 1; col < rowWidth; col++)
+                        {
+                            int previousIndex = rowStart + (col - 1) * 2;
+                            int currentIndex = rowStart + col * 2;
+                            ushort previous = ReadU16(data, previousIndex, littleEndian);
+                            ushort currentValue = ReadU16(data, currentIndex, littleEndian);
+                            ushort restored = unchecked((ushort)(currentValue + previous));
+                            WriteU16(data, currentIndex, restored, littleEndian);
+                        }
+                    }
+                    else if (bits == 32)
+                    {
+                        for (int col = 1; col < rowWidth; col++)
+                        {
+                            int previousIndex = rowStart + (col - 1) * 4;
+                            int currentIndex = rowStart + col * 4;
+                            uint previous = ReadU32(data, previousIndex, littleEndian);
+                            uint currentValue = ReadU32(data, currentIndex, littleEndian);
+                            uint restored = unchecked(currentValue + previous);
+                            WriteU32(data, currentIndex, restored, littleEndian);
+                        }
+                    }
+                    else
+                    {
+                        throw new TerrainProfileException("DEM " + path
+                            + ": predictor=2 is only supported for 8/16/32-bit samples");
+                    }
+                }
             }
         }
 
