@@ -25,8 +25,9 @@ namespace ArcGISProMCP.GeoCarto
     /// Pure-C# port of <c>geocarto_pro.terrain_profile</c> (T23): A-A' elevation profile
     /// sampling, statistics and publication-grade SVG layout rendering.
     /// No Python runtime, GDAL, Pillow or NuGet dependency is used. DEM input supports
-    /// ESRI ASCII grids (.asc) and classic uncompressed single-band GeoTIFFs (untiled,
-    /// uncompressed, predictor 1); unsupported DEM variants raise a clear error.
+    /// ESRI ASCII grids (.asc) and classic single-band GeoTIFFs (strip or tile layout,
+    /// none/LZW/Deflate/PackBits compression, predictor 1 or 2); unsupported DEM variants
+    /// raise a clear error.
     /// PNG rendering is intentionally not implemented (no image encoder in pure BCL):
     /// requesting <c>output_png</c> adds an explicit warning and writes no PNG file.
     /// </summary>
@@ -2069,7 +2070,7 @@ namespace ArcGISProMCP.GeoCarto
         }
 
         // ------------------------------------------------------------------
-        // DEM raster readers (pure C#: ESRI ASCII + classic uncompressed GeoTIFF)
+        // DEM raster readers (pure C#: ESRI ASCII + classic single-band GeoTIFF)
         // ------------------------------------------------------------------
 
         private sealed class SampledRaster
@@ -2248,7 +2249,8 @@ namespace ArcGISProMCP.GeoCarto
                     if (!sawHeader)
                         throw new TerrainProfileException("DEM " + path
                             + ": unsupported raster format; the pure-C# TerrainProfile reads "
-                            + "uncompressed single-band GeoTIFF and ESRI ASCII grids (.asc)");
+                            + "single-band GeoTIFF (none/LZW/Deflate/PackBits; strip or tile) "
+                            + "and ESRI ASCII grids (.asc)");
                     throw new TerrainProfileException("DEM " + path
                         + ": ESRI ASCII grid header is not followed by grid values");
                 }
@@ -2257,7 +2259,8 @@ namespace ArcGISProMCP.GeoCarto
                     if (!sawHeader)
                         throw new TerrainProfileException("DEM " + path
                             + ": unsupported raster format; the pure-C# TerrainProfile reads "
-                            + "uncompressed single-band GeoTIFF and ESRI ASCII grids (.asc)");
+                            + "single-band GeoTIFF (none/LZW/Deflate/PackBits; strip or tile) "
+                            + "and ESRI ASCII grids (.asc)");
                     break;
                 }
                 sawHeader = true;
@@ -2695,12 +2698,13 @@ namespace ArcGISProMCP.GeoCarto
                     else
                         throw new TerrainProfileException("DEM " + path
                             + ": unsupported raster format; the pure-C# TerrainProfile reads "
-                            + "uncompressed single-band GeoTIFF and ESRI ASCII grids (.asc)");
+                            + "single-band GeoTIFF (none/LZW/Deflate/PackBits; strip or tile) "
+                            + "and ESRI ASCII grids (.asc)");
                     ushort magic = ReadU16(header, 2, littleEndian);
                     if (magic == 43)
                         throw new TerrainProfileException("DEM " + path
                             + ": BigTIFF is not supported by the pure-C# reader; use a classic "
-                            + "uncompressed GeoTIFF or an ESRI ASCII grid (.asc)");
+                            + "single-band GeoTIFF or an ESRI ASCII grid (.asc)");
                     if (magic != 42)
                         throw new TerrainProfileException("DEM " + path
                             + ": invalid TIFF header (magic " + magic + ")");
@@ -3699,7 +3703,7 @@ namespace ArcGISProMCP.GeoCarto
         }
 
         /// <summary>
-        /// Read band-1 values of a local raster (ESRI ASCII or classic uncompressed GeoTIFF)
+        /// Read band-1 values of a local raster (ESRI ASCII or classic single-band GeoTIFF)
         /// for automatic classification breaks. NoData and non-finite cells are dropped; if the
         /// raster has more cells than <paramref name="limit"/> the values are stride-sampled.
         /// </summary>
